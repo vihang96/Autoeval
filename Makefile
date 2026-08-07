@@ -7,7 +7,7 @@ help:
 
 ## demo: run the current milestone checkpoint — see docs/CHECKPOINTS.md
 demo:
-	@cargo run -q -p autoeval-agreement --example report
+	@cargo run -q -p autoeval-core --example report
 
 ## check: the full gate — fmt, lint, test. Run this before committing
 check: fmt lint test

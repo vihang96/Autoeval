@@ -30,15 +30,20 @@ numbers, so if they are wrong it confidently makes the judge worse.
 **Run it.**
 
 ```sh
-make demo                                   # the default report
-make demo ARGS=--confusion                  # per-category breakdown
-make demo ARGS="--confusion --stats"        # plus the raw coefficients
+make demo
 ```
 
-**What to look at.** The default view is prose, no jargon, five short sections: how often the
-judge got it right, whether that is good, whether it is consistent, its blind spot, and how much
-to trust the whole thing. The data is hand-built — 40 support tickets, two reviewers, one judge
-run three times — and small enough to check yourself.
+**What to look at.** Two scenarios print, deliberately unalike, **rendered by the same code**.
+The renderer is `autoeval_core::Report` — it knows nothing about any domain; callers hand it
+computed facts plus the words for their own field. `align` will build the same type from a real
+run, so what you are judging here is the actual report, not a mock-up.
+
+1. **Support tickets** — 40 items, two reviewers, judge run three times. Prose, then the
+   per-category table, then the coefficients.
+2. **Clinical answer safety** — 20 items, *one* clinician, *one* judge pass. Same renderer,
+   and it degrades honestly: no ceiling to compare against, so "Is that good?" answers
+   **"Unknown"** and says what you would need to find out, rather than omitting the section or
+   inventing a number. No repeats, so no consistency section at all.
 
 - **Does each section answer its own heading?** "Is that good?" has to carry the hardest idea in
   the tool: that 90% sounds mediocre until you know two humans only manage 95% on the same

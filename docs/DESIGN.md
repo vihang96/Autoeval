@@ -36,7 +36,10 @@ coefficient is, and a report they can't read gets ignored or misread.
 - **Counts for intuition, statistics for correctness.** Counts are what a reader understands;
   the coefficients decide the *assessment*. Where they disagree — as on skewed data — say so in
   words rather than leaving someone to reconcile 90% agreement with a kappa of −0.05.
-- **Statistics are opt-in**: `--stats` for coefficients, `--confusion` for per-category detail.
+- **Prose first, detail after.** The narrative stands on its own and names no coefficient; the
+  confusion matrix and the coefficients follow it. They are on by default while the tool is
+  being built — flags to suppress them come back once there is enough usage to know which
+  audiences want which.
 - **An uncertainty band must describe the number above it.** A kappa interval under a
   raw-agreement headline is two quantities in one sentence.
 

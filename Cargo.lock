@@ -137,6 +137,7 @@ dependencies = [
 name = "autoeval-core"
 version = "0.1.0"
 dependencies = [
+ "autoeval-agreement",
  "schemars",
  "serde",
  "serde_json",
