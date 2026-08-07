@@ -103,7 +103,11 @@ pub enum Metric {
     /// Fleiss' kappa. Any rater count, constant ratings per item, pooled marginals.
     /// Generalises Scott's pi rather than Cohen's kappa — see `nominal::fleiss_kappa`.
     FleissKappa,
-    /// Gwet's AC1. Chance-corrected but robust to skewed marginals.
+    /// Krippendorff's alpha, nominal. Any rater count, and **items may carry different
+    /// numbers of ratings** — the statistic to reach for when annotation overlap is partial.
+    KrippendorffAlpha,
+    /// Gwet's AC1. Chance-corrected but robust to skewed marginals. Tolerates variable
+    /// rating counts per item.
     GwetAc1,
 }
 
@@ -167,6 +171,7 @@ fn point_estimate(ratings: &Ratings, metric: Metric) -> Result<f64, Error> {
         Metric::PercentAgreement => nominal::percent_agreement(ratings),
         Metric::CohenKappa => nominal::cohen_kappa(ratings),
         Metric::FleissKappa => nominal::fleiss_kappa(ratings),
+        Metric::KrippendorffAlpha => nominal::krippendorff_alpha(ratings),
         Metric::GwetAc1 => nominal::gwet_ac1(ratings),
     }
 }
@@ -298,6 +303,60 @@ mod tests {
         // 3 raters, 2 items, unanimous on both.
         let r = Ratings::complete(vec![vec![0, 0, 0], vec![1, 1, 1]]).unwrap();
         assert!((point_estimate(&r, Metric::FleissKappa).unwrap() - 1.0).abs() < 1e-12);
+    }
+
+    /// Verified against an independent implementation of the coincidence-matrix formula:
+    /// alpha = 0.400000000 on the classic table, -0.047368421 on the paradox table.
+    #[test]
+    fn krippendorff_alpha_matches_hand_calculation() {
+        let a = point_estimate(&classic_2x2(), Metric::KrippendorffAlpha).unwrap();
+        assert!((a - 0.4).abs() < 1e-9, "{a}");
+        let b = point_estimate(&paradox_90_5_5_0(), Metric::KrippendorffAlpha).unwrap();
+        assert!((b - (-0.047_368_421_052_631)).abs() < 1e-9, "{b}");
+    }
+
+    /// **The requirement Fleiss cannot meet.** Real annotation has partial overlap, so items
+    /// carry different numbers of ratings. Alpha handles that; Fleiss refuses it.
+    #[test]
+    fn alpha_accepts_variable_rater_counts_where_fleiss_refuses() {
+        let r = Ratings::new(vec![
+            vec![Some(0), Some(0), None],    // 2 raters
+            vec![Some(0), Some(0), Some(0)], // 3 raters
+            vec![Some(1), None, None],       // 1 rater — excluded as unpairable
+            vec![Some(1), Some(1), None],    // 2 raters
+            vec![Some(0), Some(1), Some(0)], // 3 raters
+        ])
+        .unwrap();
+
+        let alpha = point_estimate(&r, Metric::KrippendorffAlpha).unwrap();
+        assert!(
+            alpha.is_finite() && (-1.0..=1.0).contains(&alpha),
+            "{alpha}"
+        );
+
+        assert!(matches!(
+            point_estimate(&r, Metric::FleissKappa),
+            Err(Error::RaggedRatingCounts)
+        ));
+        // AC1 tolerates it too, via per-item shares rather than pooled totals.
+        assert!(point_estimate(&r, Metric::GwetAc1).is_ok());
+    }
+
+    /// Alpha and Fleiss measure the same thing by different chance models; alpha's `n - 1`
+    /// small-sample correction is the only difference, so the gap shrinks as 1/N. Two
+    /// independent implementations agreeing in the limit is a strong correctness signal.
+    #[test]
+    fn alpha_converges_to_fleiss_as_the_sample_grows() {
+        let mut previous = f64::INFINITY;
+        for mult in [1usize, 10, 100] {
+            let r = table_2x2([20 * mult, 5 * mult, 10 * mult, 15 * mult]);
+            let gap = (point_estimate(&r, Metric::KrippendorffAlpha).unwrap()
+                - point_estimate(&r, Metric::FleissKappa).unwrap())
+            .abs();
+            assert!(gap < previous, "gap {gap} did not shrink from {previous}");
+            previous = gap;
+        }
+        assert!(previous < 1e-4, "gap at N=5000 still {previous}");
     }
 
     #[test]
