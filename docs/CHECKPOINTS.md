@@ -75,8 +75,9 @@ as though those were different actions, and both are fixed by editing the judge.
 matrix behind a flag. Judge-vs-ceiling as a percentage with a rationale. Raters shown as
 *rater 1, 2, …* from a stable id, so a report can be shared without disclosing who labelled what.
 
-**Still open for you.** Whether any wording is still too dense, and whether the five section
-headings are the right five.
+**Still open for you.** Whether the five section headings are the right five. The current
+length is deliberate — simplicity here means plain vocabulary, not fewer facts, so the counts
+and the sample-size caveat stay.
 
 **Not done yet.** These numbers come from hand-built data in the example file. Nothing reads a
 dataset, calls a model, or writes to a database — that is the rest of Milestone 1. ICC, Spearman

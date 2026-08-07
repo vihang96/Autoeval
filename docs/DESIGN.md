@@ -40,6 +40,12 @@ coefficient is, and a report they can't read gets ignored or misread.
 - **An uncertainty band must describe the number above it.** A kappa interval under a
   raw-agreement headline is two quantities in one sentence.
 
+**Simplify the vocabulary, not the substance.** "Readable by a layman" is not "as short as
+possible", and the failure modes run in both directions. A reader needs the underlying counts,
+the comparison that makes a number mean something, and the caveat about sample size — strip
+those and the report is simple and useless. What they do not need is the word *kappa*. When in
+doubt, keep the fact and rewrite the sentence.
+
 ## 2. Non-goals
 
 - **Not a leaderboard or fixed benchmark suite.** Your systems, your data, your judges.
