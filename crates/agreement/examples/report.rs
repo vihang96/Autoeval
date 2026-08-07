@@ -119,9 +119,11 @@ fn main() {
         Metric::KrippendorffAlpha,
     )
     .unwrap();
+    // Reviewers are interchangeable annotators, so alpha (pooled marginals, any rater count)
+    // is the right model. Judge-vs-human below uses Cohen, where the two are NOT exchangeable.
     let human_est = agreement(
         &Ratings::complete(rows.iter().map(|t| t.reviewers.to_vec()).collect()).unwrap(),
-        Metric::CohenKappa,
+        Metric::KrippendorffAlpha,
     )
     .unwrap();
     let mut pooled = Vec::new();
@@ -150,25 +152,31 @@ fn main() {
 
     println!("\n\x1b[1mautoeval\x1b[0m — support ticket classifier");
     println!(
-        "\x1b[2m{n} tickets · {} reviewers · judge run 3 times each\x1b[0m\n",
+        "\x1b[2m{n} tickets · {} reviewers · judge run 3 times each\x1b[0m",
         rows[0].reviewers.len()
     );
 
+    println!("\n\x1b[1m  How often the judge got it right\x1b[0m");
     println!(
-        "  Your judge agrees with your reviewers on \x1b[1m{jh_same} of {jh_n}\x1b[0m \
-         judgements ({:.0}%).",
+        "  The judge agreed with a reviewer \x1b[1m{:.0}% of the time\x1b[0m — {jh_same} of {jh_n}",
         pct(jh_same, jh_n)
     );
+    println!("  checks, since every ticket was checked against both reviewers.");
 
-    println!("\n  That is better than it sounds. Rater 1 and rater 2 only agree with each");
-    println!("  other on {hh_same} of {n} tickets — some are genuinely ambiguous, and no judge");
-    println!("  can beat the people it is learning from. Against that ceiling your judge");
-    println!("  is getting \x1b[1m{ceiling:.0}%\x1b[0m of what is achievable here.");
-
-    println!("\n  It is also steady: run three times on the same ticket it gave the same");
+    println!("\n\x1b[1m  Is that good?\x1b[0m");
     println!(
-        "  answer {steady} times out of {n}. Its mistakes are consistent, not random guesses."
+        "  Your two reviewers only agree with each other on {hh_same} of {n} tickets, so some"
     );
+    println!("  of these tickets are genuinely borderline and nobody would get them all");
+    println!(
+        "  \"right\". Measured against what a careful person could realistically manage here,"
+    );
+    println!("  the judge is doing \x1b[1m{ceiling:.0}% as well\x1b[0m.");
+
+    println!("\n\x1b[1m  Is it consistent?\x1b[0m");
+    println!("  Asked the same ticket three times, it gave the same answer on {steady} of {n}.");
+    println!("  Its mistakes repeat rather than being random noise, so they can be traced");
+    println!("  back to the prompt or the rubric.");
 
     // ---- problems, found rather than hardcoded ---------------------------------------------
 
@@ -186,31 +194,31 @@ fn main() {
         .collect();
 
     if blind.is_empty() {
-        println!("\n  No category is being systematically missed.");
+        println!("\n\x1b[1m  Blind spots\x1b[0m");
+        println!("  None — the judge uses every category at least sometimes.");
     } else {
-        println!("\n\x1b[1m  Worth fixing\x1b[0m");
+        println!("\n\x1b[1m  Blind spot\x1b[0m");
         for m in &blind {
             println!(
-                "    The judge never uses \"{}\". All {} tickets rater 1 put there,",
-                label(m.category),
-                m.false_negatives
+                "  Rater 1 filed {} tickets as \"{}\". The judge filed none there — it put",
+                m.false_negatives,
+                label(m.category)
             );
-            println!("    it filed somewhere else.");
+            println!("  every one of them somewhere else.");
         }
     }
 
     // ---- how much to trust this ------------------------------------------------------------
 
+    println!("\n\x1b[1m  How much to trust this\x1b[0m");
+    println!("  {n} tickets is a small sample. Run the same measurement on a different {n}");
     println!(
-        "\n\x1b[2m  Confidence: based on {n} tickets, which is a small sample. That {:.0}%",
-        pct(jh_same, jh_n)
-    );
-    println!(
-        "  could reasonably be as low as {:.0}% or as high as {:.0}%. Label more tickets",
+        "  tickets and that {:.0}% could land anywhere between {:.0}% and {:.0}%.",
+        pct(jh_same, jh_n),
         100.0 * jh_raw.ci.lo,
         100.0 * jh_raw.ci.hi
     );
-    println!("  to narrow that range.\x1b[0m");
+    println!("  Label more tickets to narrow it.");
 
     if show_confusion {
         confusion_detail(&cm);
@@ -219,8 +227,13 @@ fn main() {
         stats_detail(&self_est, &human_est, &jh_est, &cm);
     }
     if !show_confusion || !show_stats {
-        println!("\n\x1b[2m  --confusion  per-category breakdown");
-        println!("  --stats      the underlying statistics\x1b[0m");
+        println!();
+        if !show_confusion {
+            println!("\x1b[2m  --confusion  per-category breakdown\x1b[0m");
+        }
+        if !show_stats {
+            println!("\x1b[2m  --stats      the underlying statistics\x1b[0m");
+        }
     }
     println!();
 }
@@ -282,22 +295,30 @@ fn stats_detail(
             self_est,
             "Krippendorff's alpha over 3 repeats",
         ),
-        ("human vs human", human_est, "Cohen's kappa"),
-        ("judge vs human", jh_est, "Cohen's kappa, pooled"),
+        (
+            "human vs human",
+            human_est,
+            "Krippendorff's alpha — exchangeable raters",
+        ),
+        (
+            "judge vs human",
+            jh_est,
+            "Cohen's kappa — two distinct raters",
+        ),
     ] {
         println!(
-            "    {name:<18} {:>6.3}  [{:.2}–{:.2}]  \x1b[2m{note}\x1b[0m",
+            "    {name:<22} {:>6.3}  [{:.2}–{:.2}]  \x1b[2m{note}\x1b[0m",
             e.point, e.ci.lo, e.ci.hi
         );
     }
     println!(
-        "    {:<18} {:>6.3}  \x1b[2maccuracy\x1b[0m",
-        "judge vs human",
+        "    {:<22} {:>6.3}  \x1b[2mshare of tickets matched outright\x1b[0m",
+        "accuracy",
         cm.accuracy()
     );
     println!(
-        "    {:<18} {:>6.3}  \x1b[2mmacro F1 — lower than accuracy because a rare category is missed\x1b[0m",
-        "",
+        "    {:<22} {:>6.3}  \x1b[2mlower than accuracy: a rare category is missed entirely\x1b[0m",
+        "macro F1",
         cm.macro_avg().f1
     );
 
@@ -309,10 +330,11 @@ fn stats_detail(
     for (name, m) in [
         ("raw agreement", Metric::PercentAgreement),
         ("Cohen's kappa", Metric::CohenKappa),
+        ("Krippendorff's alpha", Metric::KrippendorffAlpha),
         ("Gwet's AC1", Metric::GwetAc1),
     ] {
         println!(
-            "    {name:<18} {:>6.3}",
+            "    {name:<22} {:>6.3}",
             agreement(&skewed, m).unwrap().point
         );
     }
