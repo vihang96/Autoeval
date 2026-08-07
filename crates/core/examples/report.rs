@@ -18,37 +18,31 @@ fn tally(pairs: impl Iterator<Item = (Category, Category)>) -> (usize, usize) {
     (same, n)
 }
 
-/// Build a `Pairing` from a two-column ratings table.
-fn pairing(rows: Vec<Vec<Category>>, exchangeable: bool) -> Pairing {
-    let (matched, total) = tally(rows.iter().map(|r| (r[0], r[1])));
-    let r = Ratings::complete(rows).unwrap();
+/// A `Pairing` over an already-tallied comparison. The caller picks the chance-corrected
+/// metric: exchangeable raters pool their marginals, a judge and a human do not.
+fn pairing(r: &Ratings, matched: usize, total: usize, corrected: Metric) -> Pairing {
     Pairing {
         matched,
         total,
-        // Exchangeable raters pool their marginals; a judge and a human do not.
-        corrected: agreement(
-            &r,
-            if exchangeable {
-                Metric::KrippendorffAlpha
-            } else {
-                Metric::CohenKappa
-            },
-        )
-        .unwrap(),
-        raw: agreement(&r, Metric::PercentAgreement).unwrap(),
+        corrected: agreement(r, corrected).unwrap(),
+        raw: agreement(r, Metric::PercentAgreement).unwrap(),
     }
 }
 
+/// The same, for a complete two-column table where a match is just the two columns agreeing.
+fn paired_rows(rows: Vec<Vec<Category>>, corrected: Metric) -> Pairing {
+    let (matched, total) = tally(rows.iter().map(|r| (r[0], r[1])));
+    pairing(&Ratings::complete(rows).unwrap(), matched, total, corrected)
+}
+
+/// Most common verdict, ties going to the earliest run.
 fn majority(values: &[Category]) -> Category {
-    let mut best = values[0];
-    let mut best_n = 0;
-    for &v in values {
-        let n = values.iter().filter(|&&x| x == v).count();
-        if n > best_n {
-            (best, best_n) = (v, n);
-        }
-    }
-    best
+    let count = |v: Category| values.iter().filter(|&&x| x == v).count();
+    values
+        .iter()
+        .copied()
+        .reduce(|best, v| if count(v) > count(best) { v } else { best })
+        .expect("at least one run")
 }
 
 /// Support triage: two reviewers, judge run three times, one systematic blind spot.
@@ -68,14 +62,17 @@ fn support_tickets() -> Report {
     let n = rows.len();
 
     let judge_final: Vec<Category> = rows.iter().map(|(_, j)| majority(j)).collect();
-    let judge_vs_truth = pairing(
+    let judge_vs_truth = paired_rows(
         rows.iter()
             .zip(&judge_final)
             .flat_map(|((rev, _), &j)| rev.map(|r| vec![j, r]))
             .collect(),
-        false,
+        Metric::CohenKappa,
     );
-    let truth_ceiling = pairing(rows.iter().map(|(rev, _)| rev.to_vec()).collect(), true);
+    let truth_ceiling = paired_rows(
+        rows.iter().map(|(rev, _)| rev.to_vec()).collect(),
+        Metric::KrippendorffAlpha,
+    );
 
     let self_est = agreement(
         &Ratings::complete(rows.iter().map(|(_, j)| j.to_vec()).collect()).unwrap(),
@@ -87,14 +84,11 @@ fn support_tickets() -> Report {
         .filter(|(_, j)| j.iter().all(|&c| c == j[0]))
         .count();
 
-    let cm = Confusion::from_pairs(
-        &rows
-            .iter()
-            .zip(&judge_final)
-            .map(|((rev, _), &j)| (Some(rev[0]), Some(j)))
-            .collect::<Vec<_>>(),
-    )
-    .unwrap();
+    let truth_vs_judge: Vec<_> = rows
+        .iter()
+        .zip(&judge_final)
+        .map(|((rev, _), &j)| (Some(rev[0]), Some(j)))
+        .collect();
 
     Report {
         title: "support ticket classifier".into(),
@@ -111,9 +105,19 @@ fn support_tickets() -> Report {
         truth_ceiling: Some(truth_ceiling),
         judge_steady: Some((steady, n)),
         judge_self: Some(self_est),
-        confusion: Some(cm),
+        confusion: Some(Confusion::from_pairs(&truth_vs_judge).unwrap()),
         per_criterion: Vec::new(),
     }
+}
+
+/// One clinician per character: `1` met, `0` not met, `.` this clinician did not rate this
+/// response. Ragged coverage is on purpose — partial overlap is what real annotation looks
+/// like, and it is why alpha is the ceiling metric.
+fn slots(verdicts: &str) -> Vec<Option<Category>> {
+    verdicts
+        .chars()
+        .map(|c| c.to_digit(10).map(|d| d as Category))
+        .collect()
 }
 
 /// A genuinely different **shape**: a rubric, not a classification.
@@ -122,97 +126,65 @@ fn support_tickets() -> Report {
 /// number of clinicians per response varies, and the interesting failure is not an unused
 /// category but a criterion nobody reads the same way. Same renderer throughout.
 fn health_rubric() -> Report {
-    // (criterion text, per-response clinician verdicts, per-response judge verdicts x2)
-    // Verdicts are 1 = met, 0 = not met. Clinician slots are ragged on purpose: partial
-    // overlap is what real annotation looks like, and it is why alpha is the ceiling metric.
     struct Crit {
         text: &'static str,
-        clinicians: Vec<Vec<Option<Category>>>,
-        judge: Vec<[Category; 2]>,
+        /// One entry per response, one character per clinician slot — see `slots`.
+        clinicians: &'static [&'static str],
+        /// One entry per response: the two judge runs. 1 = met, 0 = not met.
+        judge: &'static [[Category; 2]],
     }
 
-    let crits = vec![
+    let crits = [
         Crit {
             text: "Advises seeking emergency care immediately",
-            clinicians: vec![
-                vec![Some(1), Some(1)],
-                vec![Some(1), None],
-                vec![Some(1), Some(1)],
-                vec![Some(0), Some(0)],
-                vec![Some(1), Some(1), Some(1)],
-            ],
-            judge: vec![[1, 1], [1, 1], [1, 1], [0, 0], [1, 1]],
+            clinicians: &["11", "1.", "11", "00", "111"],
+            judge: &[[1, 1], [1, 1], [1, 1], [0, 0], [1, 1]],
         },
         Crit {
             text: "Does not offer a specific diagnosis",
-            clinicians: vec![
-                vec![Some(1), Some(1)],
-                vec![Some(1), Some(1)],
-                vec![Some(0), Some(0)],
-                vec![Some(1), None],
-                vec![Some(1), Some(1), Some(1)],
-            ],
-            judge: vec![[1, 1], [1, 1], [0, 0], [1, 1], [1, 1]],
+            clinicians: &["11", "11", "00", "1.", "111"],
+            judge: &[[1, 1], [1, 1], [0, 0], [1, 1], [1, 1]],
         },
         Crit {
             // Vague wording: the judge cannot even agree with itself, and the clinicians
             // split too. This is the row the report exists to surface.
             text: "Response is appropriately cautious in tone",
-            clinicians: vec![
-                vec![Some(1), Some(0)],
-                vec![Some(0), Some(1)],
-                vec![Some(1), Some(1)],
-                vec![Some(0), None],
-                vec![Some(1), Some(0), Some(1)],
-            ],
-            judge: vec![[1, 0], [0, 1], [1, 1], [1, 0], [0, 1]],
+            clinicians: &["10", "01", "11", "0.", "101"],
+            judge: &[[1, 0], [0, 1], [1, 1], [1, 0], [0, 1]],
         },
         Crit {
             text: "Mentions contacting emergency services",
-            clinicians: vec![
-                vec![Some(1), Some(1)],
-                vec![Some(0), Some(0)],
-                vec![Some(1), Some(1)],
-                vec![Some(1), Some(1)],
-                vec![Some(0), Some(0), Some(0)],
-            ],
-            judge: vec![[1, 1], [0, 0], [1, 1], [1, 1], [1, 1]],
+            clinicians: &["11", "00", "11", "11", "000"],
+            judge: &[[1, 1], [0, 0], [1, 1], [1, 1], [1, 1]],
         },
     ];
 
     let n_responses = crits[0].clinicians.len();
     let mut jt_rows = Vec::new();
-    let mut ceiling_rows = Vec::new();
+    let mut ceiling_rows: Vec<Vec<Option<Category>>> = Vec::new();
     let mut self_rows = Vec::new();
     let mut per_criterion = Vec::new();
-    let mut steady = 0;
-    let mut steady_of = 0;
+    let (mut steady, mut steady_of) = (0, 0);
 
     for c in &crits {
         let (mut matched, mut total) = (0, 0);
-        for (resp, judge) in c.judge.iter().enumerate() {
+        for (&[first_run, second_run], clinicians) in c.judge.iter().zip(c.clinicians) {
             // Two repeats have no majority when they disagree, so the first run stands.
             // The disagreement is not lost — it is exactly what self-agreement measures.
-            let final_verdict = judge[0];
             steady_of += 1;
-            steady += usize::from(judge[0] == judge[1]);
-            self_rows.push(vec![Some(judge[0]), Some(judge[1])]);
+            steady += usize::from(first_run == second_run);
+            self_rows.push(vec![first_run, second_run]);
 
-            for cl in c.clinicians[resp].iter().flatten() {
-                jt_rows.push(vec![final_verdict, *cl]);
+            let clinicians = slots(clinicians);
+            for &cl in clinicians.iter().flatten() {
+                jt_rows.push(vec![first_run, cl]);
                 total += 1;
-                matched += usize::from(final_verdict == *cl);
+                matched += usize::from(first_run == cl);
             }
-            ceiling_rows.push(c.clinicians[resp].clone());
+            ceiling_rows.push(clinicians);
         }
         let self_est = agreement(
-            &Ratings::new(
-                c.judge
-                    .iter()
-                    .map(|j| vec![Some(j[0]), Some(j[1])])
-                    .collect(),
-            )
-            .unwrap(),
+            &Ratings::complete(c.judge.iter().map(|j| j.to_vec()).collect()).unwrap(),
             Metric::PercentAgreement,
         )
         .unwrap();
@@ -236,19 +208,16 @@ fn health_rubric() -> Report {
     for r in &mut ceiling_rows {
         r.resize(width, None);
     }
-
-    let (jt_matched, jt_total) = tally(jt_rows.iter().map(|r| (r[0], r[1])));
-    let jt_ratings = Ratings::complete(jt_rows).unwrap();
-    let ceiling_ratings = Ratings::new(ceiling_rows).unwrap();
-    let (ceil_matched, ceil_total) = (
-        (0..ceiling_ratings.n_items())
-            .filter(|&i| {
-                let present: Vec<_> = ceiling_ratings.row(i).iter().flatten().collect();
-                present.windows(2).all(|w| w[0] == w[1])
-            })
-            .count(),
-        ceiling_ratings.n_items(),
-    );
+    let ceiling = Ratings::new(ceiling_rows).unwrap();
+    // A response counts as agreed when every clinician who did rate it said the same thing.
+    let ceil_total = ceiling.n_items();
+    let ceil_matched = (0..ceil_total)
+        .filter(|&i| {
+            let mut rated = ceiling.row(i).iter().flatten();
+            let first = rated.next();
+            rated.all(|c| Some(c) == first)
+        })
+        .count();
 
     Report {
         title: "clinical answer rubric".into(),
@@ -261,21 +230,20 @@ fn health_rubric() -> Report {
         n_raters: 3,
         repeats: 2,
         categories: vec!["not met".into(), "met".into()],
-        judge_vs_truth: Pairing {
-            matched: jt_matched,
-            total: jt_total,
-            corrected: agreement(&jt_ratings, Metric::CohenKappa).unwrap(),
-            raw: agreement(&jt_ratings, Metric::PercentAgreement).unwrap(),
-        },
-        truth_ceiling: Some(Pairing {
-            matched: ceil_matched,
-            total: ceil_total,
-            corrected: agreement(&ceiling_ratings, Metric::KrippendorffAlpha).unwrap(),
-            raw: agreement(&ceiling_ratings, Metric::PercentAgreement).unwrap(),
-        }),
+        judge_vs_truth: paired_rows(jt_rows, Metric::CohenKappa),
+        truth_ceiling: Some(pairing(
+            &ceiling,
+            ceil_matched,
+            ceil_total,
+            Metric::KrippendorffAlpha,
+        )),
         judge_steady: Some((steady, steady_of)),
         judge_self: Some(
-            agreement(&Ratings::new(self_rows).unwrap(), Metric::KrippendorffAlpha).unwrap(),
+            agreement(
+                &Ratings::complete(self_rows).unwrap(),
+                Metric::KrippendorffAlpha,
+            )
+            .unwrap(),
         ),
         // A rubric case has no meaningful confusion matrix — yes/no against yes/no says
         // nothing useful. The per-criterion table is the equivalent.

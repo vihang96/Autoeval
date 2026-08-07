@@ -14,22 +14,26 @@ fn item_counts(row: &[Option<Category>]) -> ItemCounts {
     counts
 }
 
+/// Ratings present on one item. Deliberately not required to be constant across items.
+fn n_ratings(counts: &ItemCounts) -> usize {
+    counts.values().sum()
+}
+
 /// Fraction of the `n * (n - 1)` ordered rater pairs on one item that concur.
 ///
-/// The single definition of "observed agreement on an item" in the crate: percent agreement,
-/// Fleiss and AC1 all mean this by it, and all three read it from here.
-fn pair_agreement(counts: &ItemCounts, n_ratings: usize) -> f64 {
-    let n = n_ratings as f64;
+/// The single definition of "observed agreement on an item" in the crate: percent agreement and
+/// AC1 both mean this by it, and both reach it through [`CountMatrix::observed`].
+fn pair_agreement(counts: &ItemCounts) -> f64 {
+    let n = n_ratings(counts) as f64;
     let sum_sq: f64 = counts.values().map(|&c| (c * c) as f64).sum();
     (sum_sq - n) / (n * (n - 1.0))
 }
 
-/// Per-item category counts. Gwet's AC1 is computed from this.
+/// Per-item category counts. Percent agreement and Gwet's AC1 are computed from this.
 struct CountMatrix {
-    /// `counts[item][category] = how many raters chose it`. Only present categories are keyed.
-    counts: Vec<ItemCounts>,
-    /// Ratings on each item. Deliberately not required to be constant.
-    n_per_item: Vec<usize>,
+    /// `items[i][category] = how many raters chose it`. Only present categories are keyed, and
+    /// only pairable items (two ratings or more) are retained.
+    items: Vec<ItemCounts>,
 }
 
 impl CountMatrix {
@@ -39,45 +43,38 @@ impl CountMatrix {
     /// annotation has partial overlap, so one item may be rated by two people and the next by
     /// three. Statistics that genuinely need a constant count ask for it explicitly.
     fn build(r: &Ratings) -> Result<Self, Error> {
-        let mut counts = Vec::with_capacity(r.n_items());
-        let mut n_per_item = Vec::with_capacity(r.n_items());
+        // Items below two ratings are unpairable: one rating says nothing about agreement.
+        let items: Vec<ItemCounts> = r
+            .rows()
+            .map(item_counts)
+            .filter(|counts| n_ratings(counts) >= 2)
+            .collect();
 
-        for row in r.rows() {
-            let row_counts = item_counts(row);
-            let present: usize = row_counts.values().sum();
-            if present < 2 {
-                continue; // unpairable: one rating says nothing about agreement
-            }
-            counts.push(row_counts);
-            n_per_item.push(present);
-        }
-
-        if counts.is_empty() {
+        if items.is_empty() {
             return Err(Error::TooFew);
         }
-        Ok(Self { counts, n_per_item })
+        Ok(Self { items })
     }
 
     /// Mean observed agreement: for each item, the fraction of rater *pairs* that concur.
     fn observed(&self) -> f64 {
-        let per_item: f64 = std::iter::zip(&self.counts, &self.n_per_item)
-            .map(|(row, &n)| pair_agreement(row, n))
-            .sum();
-        per_item / self.counts.len() as f64
+        let per_item: f64 = self.items.iter().map(pair_agreement).sum();
+        per_item / self.items.len() as f64
     }
 
-    /// Mean over items of each category's within-item share. AC1's chance model, and the form
-    /// that stays well defined when items carry different numbers of ratings. Identical to
-    /// `pooled_p` when the count is constant.
-    fn mean_p(&self) -> BTreeMap<Category, f64> {
+    /// Mean over items of each category's within-item share, in category order. AC1's chance
+    /// model, and the form that stays well defined when items carry different numbers of
+    /// ratings. Identical to the pooled proportions when the count is constant.
+    fn mean_shares(&self) -> Vec<f64> {
         let mut acc: BTreeMap<Category, f64> = BTreeMap::new();
-        for (row, &n) in std::iter::zip(&self.counts, &self.n_per_item) {
-            for (&cat, &c) in row {
-                *acc.entry(cat).or_default() += c as f64 / n as f64;
+        for counts in &self.items {
+            let n = n_ratings(counts) as f64;
+            for (&cat, &c) in counts {
+                *acc.entry(cat).or_default() += c as f64 / n;
             }
         }
-        let items = self.counts.len() as f64;
-        acc.into_iter().map(|(cat, v)| (cat, v / items)).collect()
+        let items = self.items.len() as f64;
+        acc.into_values().map(|v| v / items).collect()
     }
 }
 
@@ -104,13 +101,13 @@ fn chance_corrected(observed: f64, chance: f64) -> f64 {
 /// agreement to ~0.95 — which is the whole reason this statistic is in the set.
 pub fn gwet_ac1(r: &Ratings) -> Result<f64, Error> {
     let m = CountMatrix::build(r)?;
-    let p = m.mean_p();
+    let p = m.mean_shares();
     let q = p.len();
     if q < 2 {
         // A single observed category: everyone agreed, and there is nothing to correct for.
         return Ok(1.0);
     }
-    let spread: f64 = p.values().map(|v| v * (1.0 - v)).sum();
+    let spread: f64 = p.iter().map(|v| v * (1.0 - v)).sum();
     let chance = spread / (q - 1) as f64;
     Ok(chance_corrected(m.observed(), chance))
 }
@@ -118,29 +115,10 @@ pub fn gwet_ac1(r: &Ratings) -> Result<f64, Error> {
 /// Mean pairwise observed agreement across raters, averaged over items.
 ///
 /// Generalises to any number of raters: for each item, the fraction of rater *pairs* that
-/// agree. Items with fewer than two present ratings contribute nothing.
+/// agree. Items with fewer than two present ratings contribute nothing — with none left, there
+/// is nothing to average and the result is [`Error::TooFew`].
 pub fn percent_agreement(r: &Ratings) -> Result<f64, Error> {
-    if r.n_raters() < 2 || r.n_items() == 0 {
-        return Err(Error::TooFew);
-    }
-
-    let mut total = 0.0;
-    let mut counted = 0usize;
-
-    for row in r.rows() {
-        let counts = item_counts(row);
-        let present: usize = counts.values().sum();
-        if present < 2 {
-            continue;
-        }
-        total += pair_agreement(&counts, present);
-        counted += 1;
-    }
-
-    if counted == 0 {
-        return Err(Error::TooFew);
-    }
-    Ok(total / counted as f64)
+    Ok(CountMatrix::build(r)?.observed())
 }
 
 /// Cohen's kappa: `(po - pe) / (1 - pe)`.
@@ -197,11 +175,11 @@ pub fn cohen_kappa(r: &Ratings) -> Result<f64, Error> {
 ///
 /// `alpha = 1 - D_observed / D_expected`. Expected disagreement divides by `n - 1` rather than
 /// `n`, a small-sample correction which is why alpha sits slightly above Fleiss' kappa on the
-/// same data and converges to it as the sample grows (see the tests).
+/// same data and converges to it as the sample grows.
 pub fn krippendorff_alpha(r: &Ratings) -> Result<f64, Error> {
-    // Coincidence matrix, keyed by ordered category pair.
+    // Coincidence matrix, keyed by ordered category pair. An item with a single rating
+    // contributes no pairs, and so drops out on its own.
     let mut coincidence: BTreeMap<(Category, Category), f64> = BTreeMap::new();
-    let mut pairable = 0usize;
 
     for row in r.rows() {
         let present: Vec<Category> = row.iter().flatten().copied().collect();
@@ -209,18 +187,16 @@ pub fn krippendorff_alpha(r: &Ratings) -> Result<f64, Error> {
         if m < 2 {
             continue;
         }
-        pairable += 1;
         let weight = 1.0 / (m - 1) as f64;
         for (i, &a) in present.iter().enumerate() {
-            for (j, &b) in present.iter().enumerate() {
-                if i != j {
-                    *coincidence.entry((a, b)).or_default() += weight;
-                }
+            // Every *other* position on this item pairs with `a`.
+            for &b in present[..i].iter().chain(&present[i + 1..]) {
+                *coincidence.entry((a, b)).or_default() += weight;
             }
         }
     }
 
-    if pairable == 0 {
+    if coincidence.is_empty() {
         return Err(Error::TooFew);
     }
 
@@ -234,19 +210,23 @@ pub fn krippendorff_alpha(r: &Ratings) -> Result<f64, Error> {
         return Err(Error::TooFew);
     }
 
+    // Both disagreement terms are an off-diagonal sum: observed reads the coincidence cells,
+    // expected reads the outer product of the marginals under independence.
     let observed_disagreement: f64 = coincidence
         .iter()
         .filter(|((a, b), _)| a != b)
         .map(|(_, &v)| v)
         .sum();
 
-    let expected_disagreement: f64 = marginal
-        .iter()
-        .flat_map(|(a, &na)| marginal.iter().map(move |(b, &nb)| (a, b, na, nb)))
-        .filter(|(a, b, _, _)| a != b)
-        .map(|(_, _, na, nb)| na * nb)
-        .sum::<f64>()
-        / (n - 1.0);
+    let mut expected_disagreement = 0.0;
+    for (a, &na) in &marginal {
+        for (b, &nb) in &marginal {
+            if a != b {
+                expected_disagreement += na * nb;
+            }
+        }
+    }
+    let expected_disagreement = expected_disagreement / (n - 1.0);
 
     if expected_disagreement == 0.0 {
         // Everyone chose the same category throughout: no disagreement was possible.

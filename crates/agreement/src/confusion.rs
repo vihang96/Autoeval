@@ -75,17 +75,25 @@ impl Confusion {
         correct as f64 / self.total as f64
     }
 
+    /// Column sum: how often `c` was predicted, right or wrong.
+    fn times_predicted(&self, c: Category) -> usize {
+        self.categories().map(|truth| self.count(truth, c)).sum()
+    }
+
+    /// Row sum: how often `c` was the truth, caught or missed.
+    fn times_actual(&self, c: Category) -> usize {
+        self.categories().map(|pred| self.count(c, pred)).sum()
+    }
+
     pub fn per_class(&self) -> Vec<ClassMetrics> {
         self.categories()
             .map(|c| {
-                let tp = self.count(c, c);
-                let predicted_c: usize = self.categories().map(|t| self.count(t, c)).sum();
-                let actual_c: usize = self.categories().map(|p| self.count(c, p)).sum();
-                let fp = predicted_c - tp;
-                let fn_ = actual_c - tp;
+                let true_positives = self.count(c, c);
+                let false_positives = self.times_predicted(c) - true_positives;
+                let false_negatives = self.times_actual(c) - true_positives;
 
-                let precision = ratio(tp, tp + fp);
-                let recall = ratio(tp, tp + fn_);
+                let precision = ratio(true_positives, true_positives + false_positives);
+                let recall = ratio(true_positives, true_positives + false_negatives);
                 let f1 = if precision + recall > 0.0 {
                     2.0 * precision * recall / (precision + recall)
                 } else {
@@ -94,9 +102,9 @@ impl Confusion {
 
                 ClassMetrics {
                     category: c,
-                    true_positives: tp,
-                    false_positives: fp,
-                    false_negatives: fn_,
+                    true_positives,
+                    false_positives,
+                    false_negatives,
                     precision,
                     recall,
                     f1,
@@ -149,7 +157,7 @@ mod tests {
     /// n = 17, accuracy = 12/17. Class 0: tp 5, fp 2, fn 1. Class 1: tp 4, fp 2, fn 3.
     /// Class 2: tp 3, fp 1, fn 1.
     fn three_by_three() -> Confusion {
-        let counts = [
+        let counts: [((Category, Category), usize); 7] = [
             ((0, 0), 5),
             ((0, 1), 1),
             ((1, 0), 2),
@@ -158,12 +166,10 @@ mod tests {
             ((2, 1), 1),
             ((2, 2), 3),
         ];
-        let mut pairs = Vec::new();
-        for ((t, p), n) in counts {
-            for _ in 0..n {
-                pairs.push((Some(t as Category), Some(p as Category)));
-            }
-        }
+        let pairs: Vec<_> = counts
+            .into_iter()
+            .flat_map(|((t, p), n)| std::iter::repeat_n((Some(t), Some(p)), n))
+            .collect();
         Confusion::from_pairs(&pairs).unwrap()
     }
 

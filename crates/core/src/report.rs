@@ -135,6 +135,28 @@ pub struct BlindSpot {
     pub missed: usize,
 }
 
+/// Column at which the value column starts. Everything aligns to this so the eye can run
+/// straight down the numbers.
+const LABEL_W: usize = 34;
+
+/// ANSI attributes, named once instead of pasted into every format string. They stay as
+/// `&str` so the surrounding format specifiers keep padding the *text* rather than the escape
+/// sequence — column alignment depends on that.
+const BOLD: &str = "\x1b[1m";
+const DIM: &str = "\x1b[2m";
+const RED: &str = "\x1b[31m";
+const OFF: &str = "\x1b[0m";
+
+impl fmt::Display for Report {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write_headline(f)?;
+        self.write_attention(f)?;
+        self.write_confusion(f)?;
+        self.write_criteria(f)?;
+        self.write_statistics(f)
+    }
+}
+
 impl Report {
     pub fn label(&self, code: u16) -> &str {
         self.categories
@@ -163,67 +185,65 @@ impl Report {
         }
         Some(100.0 * self.judge_vs_truth.corrected.point / ceiling.corrected.point)
     }
-}
 
-/// Column at which the value column starts. Everything aligns to this so the eye can run
-/// straight down the numbers.
-const LABEL_W: usize = 34;
+    /// Criteria worst first. Both places that list criteria want the same order, because the
+    /// head of the list is the rewrite list.
+    fn weakest_first(&self) -> Vec<&CriterionAgreement> {
+        let mut rows: Vec<&CriterionAgreement> = self.per_criterion.iter().collect();
+        rows.sort_by(|a, b| a.percent().total_cmp(&b.percent()));
+        rows
+    }
 
-impl fmt::Display for Report {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// Title, context line, and the headline table. The value column carries the number and
+    /// the basis column says what it is a share of, so no figure appears without the thing
+    /// that gives it meaning.
+    fn write_headline(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let v = &self.vocabulary;
         let units = v.units(self.n_units);
+        let raters = v.raters(self.n_raters);
         let jt = &self.judge_vs_truth;
 
-        writeln!(f, "\n\x1b[1m{}\x1b[0m", self.title)?;
+        writeln!(f, "\n{BOLD}{}{OFF}", self.title)?;
         write!(
             f,
-            "\x1b[2m{} {units} · {} {}",
-            self.n_units,
-            self.n_raters,
-            v.raters(self.n_raters)
+            "{DIM}{} {units} · {} {raters}",
+            self.n_units, self.n_raters
         )?;
         if self.repeats > 1 {
             write!(f, " · judge run {} times each", self.repeats)?;
         }
-        writeln!(f, "\x1b[0m\n")?;
+        writeln!(f, "{OFF}\n")?;
 
-        // --- the headline table -----------------------------------------------------------
-        // Value column carries the number; basis column says what it is a share of, so no
-        // figure appears without the thing that gives it meaning.
         row(
             f,
-            &format!("Agreement with {}", v.raters(self.n_raters)),
+            &format!("Agreement with {raters}"),
             &format!("{:.0}%", jt.percent()),
             &format!("{} of {} checks", jt.matched, jt.total),
         )?;
 
-        match (&self.truth_ceiling, self.percent_of_ceiling()) {
-            (Some(c), Some(pct)) => {
-                row(
-                    f,
-                    &format!("{} agree with each other", cap(&v.raters(self.n_raters))),
-                    &format!("{:.0}%", c.percent()),
-                    &format!(
-                        "{} of {} {units} — the realistic ceiling",
-                        c.matched, c.total
-                    ),
-                )?;
-                row(
-                    f,
-                    "Judge against that ceiling",
-                    &format!("{pct:.0}%",),
-                    "how much of what is achievable it reaches",
-                )?;
-            }
-            _ => {
-                row(
-                    f,
-                    &format!("{} agree with each other", cap(&v.raters(2))),
-                    "—",
-                    &format!("only one {} — no ceiling to compare against", v.rater),
-                )?;
-            }
+        if let (Some(c), Some(pct)) = (&self.truth_ceiling, self.percent_of_ceiling()) {
+            row(
+                f,
+                &format!("{} agree with each other", cap(&raters)),
+                &format!("{:.0}%", c.percent()),
+                &format!(
+                    "{} of {} {units} — the realistic ceiling",
+                    c.matched, c.total
+                ),
+            )?;
+            row(
+                f,
+                "Judge against that ceiling",
+                &format!("{pct:.0}%"),
+                "how much of what is achievable it reaches",
+            )?;
+        } else {
+            row(
+                f,
+                &format!("{} agree with each other", cap(&v.raters(2))),
+                "—",
+                &format!("only one {} — no ceiling to compare against", v.rater),
+            )?;
         }
 
         if let Some((steady, of)) = self.judge_steady {
@@ -234,39 +254,43 @@ impl fmt::Display for Report {
                 &format!("{steady} of {of} {units} over {} runs", self.repeats),
             )?;
         }
+        Ok(())
+    }
 
-        // --- things needing attention -----------------------------------------------------
-        writeln!(f, "\n\x1b[1m  NEEDS ATTENTION\x1b[0m")?;
+    /// What to act on, in one place: unused categories, criteria read differently by judge and
+    /// raters, and the sample-size caveat that qualifies everything above.
+    fn write_attention(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let v = &self.vocabulary;
+        let jt = &self.judge_vs_truth;
+        heading(f, "NEEDS ATTENTION", None)?;
+
         let blind = self.blind_spots();
-        if blind.is_empty() {
-            // Only claim "none" when a confusion matrix actually made the check possible.
-            if self.confusion.is_some() {
-                row(
-                    f,
-                    "Blind spots",
-                    "none",
-                    &format!("every {} gets used", v.verdict),
-                )?;
-            }
-        } else {
-            for b in &blind {
-                row(
-                    f,
-                    "Blind spot",
-                    &format!("0 of {}", b.missed),
-                    &format!("\"{}\" never assigned — all filed elsewhere", b.category),
-                )?;
-            }
+        // Only claim "none" when a confusion matrix actually made the check possible.
+        if blind.is_empty() && self.confusion.is_some() {
+            row(
+                f,
+                "Blind spots",
+                "none",
+                &format!("every {} gets used", v.verdict),
+            )?;
         }
+        for b in &blind {
+            row(
+                f,
+                "Blind spot",
+                &format!("0 of {}", b.missed),
+                &format!("\"{}\" never assigned — all filed elsewhere", b.category),
+            )?;
+        }
+
         // The rubric-shaped failure: not an unused category, but a criterion the judge and the
         // raters read differently. Worst first, and only the ones actually worth looking at.
-        let mut weak: Vec<&CriterionAgreement> = self
-            .per_criterion
-            .iter()
+        for c in self
+            .weakest_first()
+            .into_iter()
             .filter(|c| c.percent() < 80.0)
-            .collect();
-        weak.sort_by(|a, b| a.percent().total_cmp(&b.percent()));
-        for c in weak.iter().take(3) {
+            .take(3)
+        {
             row(
                 f,
                 "Weak criterion",
@@ -278,47 +302,17 @@ impl fmt::Display for Report {
         row(
             f,
             "Sample size",
-            &format!("{}", self.n_units),
+            &self.n_units.to_string(),
             &format!(
-                "{units} — that {:.0}% could really be {:.0}–{:.0}%",
+                "{} — that {:.0}% could really be {:.0}–{:.0}%",
+                v.units(self.n_units),
                 jt.percent(),
                 100.0 * jt.raw.ci.lo,
                 100.0 * jt.raw.ci.hi
             ),
-        )?;
-
-        self.write_confusion(f)?;
-        self.write_criteria(f)?;
-        self.write_statistics(f)?;
-        Ok(())
+        )
     }
-}
 
-/// One aligned row: label, value, and the basis that makes the value mean something.
-fn row(f: &mut fmt::Formatter<'_>, label: &str, value: &str, basis: &str) -> fmt::Result {
-    writeln!(
-        f,
-        "  {label:<LABEL_W$}\x1b[1m{value:>5}\x1b[0m   \x1b[2m{basis}\x1b[0m"
-    )
-}
-
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max - 1).collect::<String>())
-    }
-}
-
-fn cap(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
-        None => String::new(),
-    }
-}
-
-impl Report {
     /// Per-category detail. A table, because comparing categories is the whole point.
     fn write_confusion(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some(cm) = &self.confusion else {
@@ -327,52 +321,49 @@ impl Report {
         let v = &self.vocabulary;
         // Widths come from the labels themselves. A fixed width silently breaks the table the
         // moment a category name is longer than the guess.
-        let cw = self.categories.iter().map(String::len).max().unwrap_or(10) + 2;
+        let widest = self.categories.iter().map(String::len).max();
+        let label_col = widest.unwrap_or(10) + 2;
 
-        writeln!(f, "\n\x1b[1m  PER {}\x1b[0m", v.verdict.to_uppercase())?;
+        heading(f, &format!("PER {}", v.verdict.to_uppercase()), None)?;
         writeln!(
             f,
-            "  {:<cw$}{:>8}{:>12}{:>9}",
+            "  {:<label_col$}{:>8}{:>12}{:>9}",
             "", "caught", "precision", "recall"
         )?;
         for m in cm.per_class() {
             let found = m.true_positives + m.false_negatives;
             let caught = format!("{} of {}", m.true_positives, found);
-            let miss = m.recall == 0.0 && found > 0;
             let line = format!(
-                "  {:<cw$}{caught:>8}{:>11.0}%{:>8.0}%",
+                "  {:<label_col$}{caught:>8}{:>11.0}%{:>8.0}%",
                 self.label(m.category),
                 100.0 * m.precision,
                 100.0 * m.recall
             );
-            if miss {
-                writeln!(f, "\x1b[31m{line}\x1b[0m")?;
+            if m.recall == 0.0 && found > 0 {
+                writeln!(f, "{RED}{line}{OFF}")?;
             } else {
                 writeln!(f, "{line}")?;
             }
         }
 
-        writeln!(
+        heading(
             f,
-            "\n\x1b[1m  CONFUSION\x1b[0m  \x1b[2mrows = {}, columns = judge\x1b[0m",
-            v.rater
+            "CONFUSION",
+            Some(&format!("rows = {}, columns = judge", v.rater)),
         )?;
-        let w = self.categories.iter().map(String::len).max().unwrap_or(8) + 3;
-        write!(f, "  {:<cw$}", "")?;
+        let cell = widest.unwrap_or(8) + 3;
+        write!(f, "  {:<label_col$}", "")?;
         for c in cm.categories() {
-            write!(f, "{:>w$}", self.label(c))?;
+            write!(f, "{:>cell$}", self.label(c))?;
         }
         writeln!(f)?;
         for truth in cm.categories() {
-            write!(f, "  {:<cw$}", self.label(truth))?;
+            write!(f, "  {:<label_col$}", self.label(truth))?;
             for pred in cm.categories() {
-                let n = cm.count(truth, pred);
-                if truth == pred {
-                    write!(f, "\x1b[1m{n:>w$}\x1b[0m")?;
-                } else if n > 0 {
-                    write!(f, "\x1b[31m{n:>w$}\x1b[0m")?;
-                } else {
-                    write!(f, "{:>w$}", "·")?;
+                match cm.count(truth, pred) {
+                    n if truth == pred => write!(f, "{BOLD}{n:>cell$}{OFF}")?,
+                    0 => write!(f, "{:>cell$}", "·")?,
+                    n => write!(f, "{RED}{n:>cell$}{OFF}")?,
                 }
             }
             writeln!(f)?;
@@ -386,15 +377,9 @@ impl Report {
         if self.per_criterion.is_empty() {
             return Ok(());
         }
-        let mut rows: Vec<&CriterionAgreement> = self.per_criterion.iter().collect();
-        rows.sort_by(|a, b| a.percent().total_cmp(&b.percent()));
-
-        writeln!(
-            f,
-            "\n\x1b[1m  PER CRITERION\x1b[0m  \x1b[2mworst first\x1b[0m"
-        )?;
+        heading(f, "PER CRITERION", Some("worst first"))?;
         writeln!(f, "  {:<48}{:>8}{:>12}", "", "agreed", "judge self")?;
-        for c in rows {
+        for c in self.weakest_first() {
             let self_col = c
                 .self_agreement
                 .map_or_else(|| "—".to_string(), |v| format!("{:.0}%", 100.0 * v));
@@ -406,10 +391,7 @@ impl Report {
             // Flag the wording, not just the score: a criterion the judge cannot even agree
             // with itself on is ambiguous, and no amount of prompt work fixes the rubric.
             if c.self_agreement.is_some_and(|v| v < 0.8) {
-                writeln!(
-                    f,
-                    "\x1b[31m{line}\x1b[0m  \x1b[2m← ambiguous wording\x1b[0m"
-                )?;
+                writeln!(f, "{RED}{line}{OFF}  {DIM}← ambiguous wording{OFF}")?;
             } else {
                 writeln!(f, "{line}")?;
             }
@@ -419,10 +401,7 @@ impl Report {
 
     /// The coefficients. Last, because the table above should stand without them.
     fn write_statistics(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(
-            f,
-            "\n\x1b[1m  STATISTICS\x1b[0m  \x1b[2mchance-corrected, 95% interval\x1b[0m"
-        )?;
+        heading(f, "STATISTICS", Some("chance-corrected, 95% interval"))?;
         let rows = [
             ("judge vs itself", self.judge_self.as_ref()),
             (
@@ -435,7 +414,7 @@ impl Report {
             let Some(e) = est else { continue };
             writeln!(
                 f,
-                "  {name:<24}{:>7.3}   \x1b[2m[{:.2}–{:.2}]\x1b[0m",
+                "  {name:<24}{:>7.3}   {DIM}[{:.2}–{:.2}]{OFF}",
                 e.point, e.ci.lo, e.ci.hi
             )?;
         }
@@ -443,7 +422,7 @@ impl Report {
             writeln!(f, "  {:<24}{:>7.3}", "accuracy", cm.accuracy())?;
             writeln!(
                 f,
-                "  {:<24}{:>7.3}   \x1b[2mweights every {} equally\x1b[0m",
+                "  {:<24}{:>7.3}   {DIM}weights every {} equally{OFF}",
                 "macro F1",
                 cm.macro_avg().f1,
                 self.vocabulary.verdict
@@ -451,6 +430,37 @@ impl Report {
         }
         Ok(())
     }
+}
+
+/// One aligned row: label, value, and the basis that makes the value mean something.
+fn row(f: &mut fmt::Formatter<'_>, label: &str, value: &str, basis: &str) -> fmt::Result {
+    writeln!(
+        f,
+        "  {label:<LABEL_W$}{BOLD}{value:>5}{OFF}   {DIM}{basis}{OFF}"
+    )
+}
+
+/// A section heading, with the optional aside that says how to read the table under it.
+fn heading(f: &mut fmt::Formatter<'_>, name: &str, note: Option<&str>) -> fmt::Result {
+    write!(f, "\n{BOLD}  {name}{OFF}")?;
+    if let Some(note) = note {
+        write!(f, "  {DIM}{note}{OFF}")?;
+    }
+    writeln!(f)
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    s.chars().take(max - 1).chain(['…']).collect()
+}
+
+fn cap(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + c.as_str()
+    })
 }
 
 #[cfg(test)]

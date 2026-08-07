@@ -30,7 +30,7 @@ fn ratings_strategy() -> impl Strategy<Value = Vec<Vec<Category>>> {
 fn applicable_metrics(n_raters: usize) -> impl Iterator<Item = Metric> {
     METRICS
         .into_iter()
-        .filter(move |m| n_raters == 2 || !matches!(m, Metric::CohenKappa))
+        .filter(move |&m| n_raters == 2 || m != Metric::CohenKappa)
 }
 
 /// The point estimate alone. Every strategy here produces well-formed input, so the error
@@ -105,7 +105,4 @@ proptest! {
     fn reversing_rater_order_changes_nothing(rows in ratings_strategy()) {
         assert_unmoved_by(rows, "reversal", |row| row.iter().rev().copied().collect())?;
     }
-
-
-
 }
