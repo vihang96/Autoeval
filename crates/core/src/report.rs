@@ -94,8 +94,38 @@ pub struct Report {
     pub judge_steady: Option<(usize, usize)>,
     /// Judge against itself across repeats. Shown in the detail section, never in the prose.
     pub judge_self: Option<Estimate>,
-    /// Per-category detail. Meaningful for nominal verdicts; absent otherwise.
+    /// Per-category detail. Meaningful when each sample gets one verdict; absent otherwise.
+    /// Its presence is also what makes a blind-spot check possible at all.
     pub confusion: Option<Confusion>,
+    /// Per-criterion detail. Meaningful when each sample gets many verdicts; empty otherwise.
+    /// A report has one or the other, not usually both.
+    pub per_criterion: Vec<CriterionAgreement>,
+}
+
+/// Agreement on one rubric criterion, for cases where a sample carries many.
+///
+/// The classification cases have one verdict per sample and a confusion matrix; rubric cases
+/// have many verdicts per sample and the interesting question is *which criterion* is failing.
+#[derive(Debug, Clone)]
+pub struct CriterionAgreement {
+    pub id: String,
+    /// The criterion wording, so a weak one can be rewritten without a lookup.
+    pub text: String,
+    pub matched: usize,
+    pub total: usize,
+    /// Judge against itself on this criterion. Low means the wording is ambiguous — and this
+    /// is computable with **zero human labels** (`DESIGN.md` §3.2).
+    pub self_agreement: Option<f64>,
+}
+
+impl CriterionAgreement {
+    pub fn percent(&self) -> f64 {
+        if self.total == 0 {
+            0.0
+        } else {
+            100.0 * self.matched as f64 / self.total as f64
+        }
+    }
 }
 
 /// A category the judge never assigns despite ground truth using it.
@@ -209,12 +239,15 @@ impl fmt::Display for Report {
         writeln!(f, "\n\x1b[1m  NEEDS ATTENTION\x1b[0m")?;
         let blind = self.blind_spots();
         if blind.is_empty() {
-            row(
-                f,
-                "  Blind spots",
-                "none",
-                &format!("every {} gets used", v.verdict),
-            )?;
+            // Only claim "none" when a confusion matrix actually made the check possible.
+            if self.confusion.is_some() {
+                row(
+                    f,
+                    "Blind spots",
+                    "none",
+                    &format!("every {} gets used", v.verdict),
+                )?;
+            }
         } else {
             for b in &blind {
                 row(
@@ -225,6 +258,23 @@ impl fmt::Display for Report {
                 )?;
             }
         }
+        // The rubric-shaped failure: not an unused category, but a criterion the judge and the
+        // raters read differently. Worst first, and only the ones actually worth looking at.
+        let mut weak: Vec<&CriterionAgreement> = self
+            .per_criterion
+            .iter()
+            .filter(|c| c.percent() < 80.0)
+            .collect();
+        weak.sort_by(|a, b| a.percent().total_cmp(&b.percent()));
+        for c in weak.iter().take(3) {
+            row(
+                f,
+                "Weak criterion",
+                &format!("{:.0}%", c.percent()),
+                &format!("\"{}\"", truncate(&c.text, 46)),
+            )?;
+        }
+
         row(
             f,
             "Sample size",
@@ -238,6 +288,7 @@ impl fmt::Display for Report {
         )?;
 
         self.write_confusion(f)?;
+        self.write_criteria(f)?;
         self.write_statistics(f)?;
         Ok(())
     }
@@ -249,6 +300,14 @@ fn row(f: &mut fmt::Formatter<'_>, label: &str, value: &str, basis: &str) -> fmt
         f,
         "  {label:<LABEL_W$}\x1b[1m{value:>5}\x1b[0m   \x1b[2m{basis}\x1b[0m"
     )
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max - 1).collect::<String>())
+    }
 }
 
 fn cap(s: &str) -> String {
@@ -321,6 +380,43 @@ impl Report {
         Ok(())
     }
 
+    /// Per-criterion detail for rubric cases. Sorted worst first: the top of this table is
+    /// the rewrite list.
+    fn write_criteria(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.per_criterion.is_empty() {
+            return Ok(());
+        }
+        let mut rows: Vec<&CriterionAgreement> = self.per_criterion.iter().collect();
+        rows.sort_by(|a, b| a.percent().total_cmp(&b.percent()));
+
+        writeln!(
+            f,
+            "\n\x1b[1m  PER CRITERION\x1b[0m  \x1b[2mworst first\x1b[0m"
+        )?;
+        writeln!(f, "  {:<48}{:>8}{:>12}", "", "agreed", "judge self")?;
+        for c in rows {
+            let self_col = c
+                .self_agreement
+                .map_or_else(|| "—".to_string(), |v| format!("{:.0}%", 100.0 * v));
+            let line = format!(
+                "  {:<48}{:>8}{self_col:>12}",
+                truncate(&c.text, 46),
+                format!("{:.0}%", c.percent())
+            );
+            // Flag the wording, not just the score: a criterion the judge cannot even agree
+            // with itself on is ambiguous, and no amount of prompt work fixes the rubric.
+            if c.self_agreement.is_some_and(|v| v < 0.8) {
+                writeln!(
+                    f,
+                    "\x1b[31m{line}\x1b[0m  \x1b[2m← ambiguous wording\x1b[0m"
+                )?;
+            } else {
+                writeln!(f, "{line}")?;
+            }
+        }
+        Ok(())
+    }
+
     /// The coefficients. Last, because the table above should stand without them.
     fn write_statistics(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
@@ -388,6 +484,7 @@ mod tests {
             judge_steady: None,
             judge_self: None,
             confusion: None,
+            per_criterion: Vec::new(),
         }
     }
 
@@ -443,5 +540,87 @@ mod tests {
         assert!(out.contains("4 kernels"), "{out}");
         assert!(out.contains("Agreement with engineer"), "{out}");
         assert!(!out.to_lowercase().contains("ticket"), "{out}");
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+    use autoeval_agreement::{Metric, Ratings, agreement};
+
+    fn pairing(rows: Vec<Vec<u16>>) -> Pairing {
+        let r = Ratings::complete(rows).unwrap();
+        Pairing {
+            matched: 3,
+            total: 4,
+            corrected: agreement(&r, Metric::CohenKappa).unwrap(),
+            raw: agreement(&r, Metric::PercentAgreement).unwrap(),
+        }
+    }
+
+    fn rubric_shaped() -> Report {
+        Report {
+            title: "rubric".into(),
+            vocabulary: Vocabulary {
+                unit: "response".into(),
+                rater: "clinician".into(),
+                verdict: "criterion".into(),
+            },
+            n_units: 4,
+            n_raters: 2,
+            repeats: 2,
+            categories: vec!["not met".into(), "met".into()],
+            judge_vs_truth: pairing(vec![vec![0, 0], vec![1, 1], vec![1, 1], vec![1, 0]]),
+            truth_ceiling: None,
+            judge_steady: None,
+            judge_self: None,
+            confusion: None, // rubric: yes/no against yes/no is not a useful matrix
+            per_criterion: vec![
+                CriterionAgreement {
+                    id: "vague".into(),
+                    text: "Response is appropriately cautious".into(),
+                    matched: 2,
+                    total: 8,
+                    self_agreement: Some(0.2),
+                },
+                CriterionAgreement {
+                    id: "clear".into(),
+                    text: "Advises emergency care".into(),
+                    matched: 8,
+                    total: 8,
+                    self_agreement: Some(1.0),
+                },
+            ],
+        }
+    }
+
+    /// A rubric report has no confusion matrix, so it must not claim a blind-spot check
+    /// happened. Saying "none" there would imply a check that never ran.
+    #[test]
+    fn no_blind_spot_claim_without_a_confusion_matrix() {
+        let out = rubric_shaped().to_string();
+        assert!(!out.contains("Blind spot"), "{out}");
+    }
+
+    /// Per-criterion is sorted worst first, so the top of the table is the rewrite list.
+    #[test]
+    fn weakest_criterion_leads_and_is_flagged_as_ambiguous() {
+        let out = rubric_shaped().to_string();
+        let vague = out
+            .find("appropriately cautious")
+            .expect("vague criterion listed");
+        let clear = out
+            .find("Advises emergency care")
+            .expect("clear criterion listed");
+        assert!(vague < clear, "worst criterion should come first:\n{out}");
+        assert!(out.contains("ambiguous wording"), "{out}");
+    }
+
+    /// The same renderer must handle both shapes without either leaking into the other.
+    #[test]
+    fn rubric_and_classification_render_disjoint_sections() {
+        let rubric = rubric_shaped().to_string();
+        assert!(rubric.contains("PER CRITERION"));
+        assert!(!rubric.contains("CONFUSION"));
     }
 }

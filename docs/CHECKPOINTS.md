@@ -38,22 +38,28 @@ The renderer is `autoeval_core::Report` — it knows nothing about any domain; c
 computed facts plus the words for their own field. `align` will build the same type from a real
 run, so what you are judging here is the actual report, not a mock-up.
 
-1. **Support tickets** — 40 items, two reviewers, judge run three times. Prose, then the
-   per-category table, then the coefficients.
-2. **Clinical answer safety** — 20 items, *one* clinician, *one* judge pass. Same renderer,
-   and it degrades honestly: no ceiling to compare against, so "Is that good?" answers
-   **"Unknown"** and says what you would need to find out, rather than omitting the section or
-   inventing a number. No repeats, so no consistency section at all.
+1. **Clinical answer rubric** — 5 responses scored against 4 yes/no criteria, clinician
+   coverage deliberately ragged (2 or 3 per response), judge run twice. **Not a
+   classification**: many verdicts per sample, no meaningful confusion matrix, and the
+   interesting failure is *which criterion* nobody reads the same way.
+2. **Support ticket classifier** — 40 items, one label each, two reviewers, judge run three
+   times. One verdict per sample, so a confusion matrix and a blind-spot check.
 
 - **Does each section answer its own heading?** "Is that good?" has to carry the hardest idea in
   the tool: that 90% sounds mediocre until you know two humans only manage 95% on the same
   tickets, so the ceiling is lower than perfect.
-- **The blind spot is found, not hardcoded.** The judge never files anything as "other" — all 5
-  such tickets go to "billing". Accuracy is 0.875 and barely notices, because billing dominates;
-  macro F1 is 0.636 and does. That is the most common way an eval quietly lies.
-- **Is anything still too technical?** This is the section most likely to need another pass.
-  Candidates: "72 of 80 checks", the confidence range, the word "reviewer" versus "rater".
-- **`--stats` is deliberately opt-in.** Nothing in the default view names a coefficient.
+- **Each row is label · value · basis.** The basis column says what the number is a share of,
+  so no figure appears without the thing that makes it mean something. Is that the right
+  trade between speed of reading and keeping the facts?
+- **The failures are found, not hardcoded, and differ by shape.** The classification case
+  surfaces a blind spot — the judge never files anything as "other", and accuracy at 0.875
+  barely notices because billing dominates. The rubric case surfaces a *weak criterion*:
+  "appropriately cautious in tone" is flagged **← ambiguous wording** because the judge only
+  agrees with *itself* 20% of the time on it. That is computable with zero human labels, and
+  it is the row that tells a clinician what to rewrite.
+- **Nothing is claimed that was not checked.** The rubric report prints no blind-spot line at
+  all, because without a confusion matrix that check never ran — saying "none" would imply it
+  had.
 
 **What the numbers are.** Five statistics, each reachable for a distinct question rather than
 kept for completeness:
