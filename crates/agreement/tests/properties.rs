@@ -11,7 +11,7 @@ use proptest::prelude::*;
 const METRICS: [Metric; 4] = [
     Metric::PercentAgreement,
     Metric::CohenKappa,
-    Metric::FleissKappa,
+    Metric::KrippendorffAlpha,
     Metric::GwetAc1,
 ];
 
@@ -106,56 +106,6 @@ proptest! {
         assert_unmoved_by(rows, "reversal", |row| row.iter().rev().copied().collect())?;
     }
 
-    /// Fleiss' kappa generalises Scott's pi, so it coincides with Cohen's kappa exactly when
-    /// the two raters share a marginal distribution. Forcing that condition — by making rater
-    /// B a permutation of rater A's ratings — pins two independently written implementations
-    /// against each other.
-    #[test]
-    fn fleiss_equals_cohen_under_matched_marginals(
-        cats in proptest::collection::vec(0u16..4, 4..30),
-    ) {
-        // Rater B sees the same multiset of labels, rotated by one item. Identical marginals
-        // by construction; the pairings differ.
-        let mut b = cats.clone();
-        b.rotate_left(1);
-        let rows: Vec<Vec<Category>> =
-            cats.iter().zip(&b).map(|(&x, &y)| vec![x, y]).collect();
 
-        let r = Ratings::complete(rows).unwrap();
-        let cohen = point(&r, Metric::CohenKappa);
-        let fleiss = point(&r, Metric::FleissKappa);
-        prop_assert!((cohen - fleiss).abs() < 1e-9, "cohen {cohen} vs fleiss {fleiss}");
-    }
 
-    /// **AC1 >= Fleiss' kappa, always.** Both use pooled marginals `p`, so they differ only
-    /// in the chance term: Fleiss uses `S = sum(p^2)`, AC1 uses `(1 - S)/(q - 1)`. By
-    /// Cauchy-Schwarz `S >= 1/q`, which rearranges to `(1 - S)/(q - 1) <= S` — AC1's chance
-    /// term is never larger, so its statistic is never smaller. Equality holds exactly when
-    /// the categories are uniformly distributed.
-    ///
-    /// This is the formal content of the design's claim that AC1 "survives" the prevalence
-    /// paradox: the more skewed the marginals, the wider the gap.
-    ///
-    /// Note the comparison is against *Fleiss*, not Cohen. `AC1 >= Cohen` is **not** a
-    /// theorem — Cohen uses per-rater marginals and is violated readily on balanced data.
-    #[test]
-    fn ac1_is_never_below_fleiss(rows in ratings_strategy()) {
-        let r = Ratings::complete(rows).unwrap();
-        let fleiss = point(&r, Metric::FleissKappa);
-        let ac1 = point(&r, Metric::GwetAc1);
-        prop_assert!(ac1 >= fleiss - 1e-9, "ac1 {ac1} below fleiss {fleiss}");
-    }
-
-    /// **Fleiss' kappa <= Cohen's kappa on two raters, always.** With pooled
-    /// `p = (p_A + p_B)/2`, the difference in chance terms is
-    /// `sum(p^2) - sum(p_A * p_B) = sum((p_A - p_B)^2)/4 >= 0`. Fleiss' chance term is never
-    /// smaller, so its statistic is never larger, with equality exactly when the two raters
-    /// share a marginal distribution — which is what the matched-marginals test above pins.
-    #[test]
-    fn fleiss_never_exceeds_cohen_on_two_raters(rows in ratings_of(Just(2))) {
-        let r = Ratings::complete(rows).unwrap();
-        let cohen = point(&r, Metric::CohenKappa);
-        let fleiss = point(&r, Metric::FleissKappa);
-        prop_assert!(fleiss <= cohen + 1e-9, "fleiss {fleiss} exceeds cohen {cohen}");
-    }
 }

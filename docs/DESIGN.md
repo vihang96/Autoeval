@@ -240,14 +240,13 @@ slices — one implementation, five views.
 | Statistic | Why |
 |---|---|
 | **Percent agreement** | Free, and the only thing that makes the prevalence paradox visible |
-| **Cohen's κ** | 2-rater nominal. Formally redundant with α; kept for familiarity |
-| **Krippendorff's α** | The general instrument: any rater count, **items may carry different numbers of ratings**, missing data. This is the default for multi-rater work — see below |
-| **Fleiss' κ** | Constant rating count only. Kept because it is the familiar name, and because it independently cross-checks α: the two converge as 1/N, so agreement between them is a correctness signal no single fixture provides |
+| **Cohen's κ** | Two *distinct* raters, using each one's own marginals. Used for judge-vs-human, where the two are not exchangeable — α pools marginals, which is the wrong model there |
+| **Krippendorff's α** | The general instrument: any rater count, **items may carry different numbers of ratings**, missing data. Used for the human ceiling and judge self-agreement, where raters are exchangeable |
 | **Gwet's AC1** | α and κ both derive expected agreement from marginals, so both collapse on skewed data — and every case here is skewed. Also the default optimizer objective |
 | **Confusion matrix → per-class P/R/F1 (macro)** | Falls out of the matrix you already built |
 | **Percentile bootstrap CI** | ~30 lines, wraps everything. On 80 labels a bare κ of 0.61 is noise |
 
-Seven statistics and a wrapper. ICC, Spearman, and Bland–Altman are v0.2 (§9).
+Five statistics and a wrapper. Nothing here is redundant: each is the one reachable for a distinct shape of question. ICC, Spearman, and Bland–Altman are v0.2 (§9).
 
 **The prevalence paradox is the normal case, not an edge case.** ~95% of extracted fields are
 correct, most criteria are satisfied, classes are imbalanced — all can give 95% agreement with
@@ -257,8 +256,8 @@ correct, most criteria are satisfied, classes are imbalanced — all can give 95
 people, the next by three, some by one — so nothing in the design may assume a constant number
 of raters. Krippendorff's α and Gwet's AC1 both handle it (α by weighting each item's pairs by
 `1/(m−1)`, AC1 by using per-item shares); items with a single rating are excluded, since one
-rating says nothing about agreement. Fleiss' κ is the one exception and **errors rather than
-guessing** when counts vary.
+rating says nothing about agreement. Nothing in the set assumes otherwise — the
+constant-count statistics were removed rather than kept as traps.
 
 **Scale type gates which statistics are legal**, as a hard error: nominal → weighted κ refused;
 `Continuous` → refused in v0.1.

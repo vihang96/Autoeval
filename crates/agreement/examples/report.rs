@@ -116,7 +116,7 @@ fn main() {
     // Chance-corrected statistics drive the judgement; plain counts carry the explanation.
     let self_est = agreement(
         &Ratings::complete(rows.iter().map(|t| t.judge.to_vec()).collect()).unwrap(),
-        Metric::FleissKappa,
+        Metric::KrippendorffAlpha,
     )
     .unwrap();
     let human_est = agreement(
@@ -277,7 +277,11 @@ fn stats_detail(
         "\n\x1b[1m  Statistics\x1b[0m  \x1b[2m(chance-corrected; 95% bootstrap intervals)\x1b[0m"
     );
     for (name, e, note) in [
-        ("judge vs itself", self_est, "Fleiss' kappa over 3 repeats"),
+        (
+            "judge vs itself",
+            self_est,
+            "Krippendorff's alpha over 3 repeats",
+        ),
         ("human vs human", human_est, "Cohen's kappa"),
         ("judge vs human", jh_est, "Cohen's kappa, pooled"),
     ] {

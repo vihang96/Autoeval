@@ -24,15 +24,11 @@ fn pair_agreement(counts: &ItemCounts, n_ratings: usize) -> f64 {
     (sum_sq - n) / (n * (n - 1.0))
 }
 
-/// Per-item category counts, plus the pooled category proportions.
-///
-/// Fleiss' kappa and Gwet's AC1 are both computed from this and differ **only** in their
-/// chance term, so they share the derivation — which is what makes each one checkable by
-/// inspection rather than by trust.
+/// Per-item category counts. Gwet's AC1 is computed from this.
 struct CountMatrix {
     /// `counts[item][category] = how many raters chose it`. Only present categories are keyed.
     counts: Vec<ItemCounts>,
-    /// Ratings on each item. **Not** required to be constant — see `require_constant`.
+    /// Ratings on each item. Deliberately not required to be constant.
     n_per_item: Vec<usize>,
 }
 
@@ -62,36 +58,12 @@ impl CountMatrix {
         Ok(Self { counts, n_per_item })
     }
 
-    /// Ratings per item, if every item carries the same number. Fleiss' kappa is only defined
-    /// under that condition.
-    fn require_constant(&self) -> Result<usize, Error> {
-        let first = self.n_per_item[0];
-        if self.n_per_item.iter().all(|&n| n == first) {
-            Ok(first)
-        } else {
-            Err(Error::RaggedRatingCounts)
-        }
-    }
-
     /// Mean observed agreement: for each item, the fraction of rater *pairs* that concur.
     fn observed(&self) -> f64 {
         let per_item: f64 = std::iter::zip(&self.counts, &self.n_per_item)
             .map(|(row, &n)| pair_agreement(row, n))
             .sum();
         per_item / self.counts.len() as f64
-    }
-
-    /// Proportion of *all assignments* landing in each category. Fleiss' chance model.
-    fn pooled_p(&self) -> BTreeMap<Category, f64> {
-        let mut totals: BTreeMap<Category, usize> = BTreeMap::new();
-        for (&cat, &c) in self.counts.iter().flatten() {
-            *totals.entry(cat).or_default() += c;
-        }
-        let denom: usize = self.n_per_item.iter().sum();
-        totals
-            .into_iter()
-            .map(|(cat, t)| (cat, t as f64 / denom as f64))
-            .collect()
     }
 
     /// Mean over items of each category's within-item share. AC1's chance model, and the form
@@ -109,8 +81,8 @@ impl CountMatrix {
     }
 }
 
-/// Shared final step. Cohen, Fleiss and AC1 are all `(observed - chance) / (1 - chance)`; only
-/// the chance model differs.
+/// Shared final step. Cohen and AC1 are both `(observed - chance) / (1 - chance)`; only the
+/// chance model differs.
 fn chance_corrected(observed: f64, chance: f64) -> f64 {
     if (1.0 - chance).abs() < f64::EPSILON {
         // Chance agreement is total (one category used throughout), so the statistic is
@@ -122,21 +94,6 @@ fn chance_corrected(observed: f64, chance: f64) -> f64 {
         };
     }
     (observed - chance) / (1.0 - chance)
-}
-
-/// Fleiss' kappa. Any number of raters, constant ratings per item, complete data.
-///
-/// Chance term is `sum(p_j^2)` over pooled category proportions.
-///
-/// ⚠️ **Fleiss' kappa generalises Scott's pi, not Cohen's kappa.** Fleiss pools the marginals
-/// across raters; Cohen uses each rater's own. On two raters the two agree *only* when both
-/// raters have identical marginal distributions — otherwise they legitimately differ (see the
-/// tests). Do not treat a mismatch as a bug.
-pub fn fleiss_kappa(r: &Ratings) -> Result<f64, Error> {
-    let m = CountMatrix::build(r)?;
-    m.require_constant()?;
-    let chance: f64 = m.pooled_p().values().map(|p| p * p).sum();
-    Ok(chance_corrected(m.observed(), chance))
 }
 
 /// Gwet's AC1. Same observed agreement as Fleiss; a chance model that does not collapse when

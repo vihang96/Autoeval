@@ -63,12 +63,14 @@ rationale rather than a bare ratio.
 or is that already too much? And should the interval be shown inline as `[0.65–0.96]`, or only
 when it's wide enough to matter?
 
+**How the numbers are checked.** Every statistic is pinned to a value produced by an
+independent implementation — `evalica` for Krippendorff's α, `irrCAC` (Gwet's own coefficient
+family) for AC1 and Cohen's κ. `scripts/validate_agreement.py` regenerates them. So the tests
+are not grading their own homework.
+
 **Not done yet.** These numbers come from hand-built data in the example file. Nothing reads a
-dataset, calls a model, or writes to a database — that's the rest of Milestone 1. Krippendorff's
-alpha and ICC are deferred to v0.2 (see `DESIGN.md` §6). The literature fixtures the plan calls
-for aren't in yet: every value is verified by hand-derivation with the arithmetic in the test
-comments, but cross-checking against the published worked examples needs the source papers,
-which I don't have offline.
+dataset, calls a model, or writes to a database — that's the rest of Milestone 1. ICC, Spearman and
+Bland–Altman remain v0.2 (`DESIGN.md` §6).
 
 ---
 

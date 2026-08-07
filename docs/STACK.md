@@ -69,8 +69,8 @@ when" is a failure mode worth spending one dependency to prevent.
 
 ### Testing
 
-`proptest` for the `agreement` crate, alongside the hand-derived fixtures and the evalica
-oracle. They catch different things: fixtures verify *specific values*, properties verify
+`proptest` for the `agreement` crate, alongside hand-derived fixtures and the external oracles
+(`evalica` for α, `irrCAC` for AC1 and Cohen — `scripts/validate_agreement.py`). They catch different things: fixtures verify *specific values*, properties verify
 *algebraic invariants* — κ and α bounded by [−1, 1], perfect agreement yielding exactly 1,
 invariance under relabeling for nominal data, symmetry across rater order. A transcription error
 in a formula usually breaks a property before it breaks a fixture.
@@ -201,7 +201,8 @@ than assumed:
 |---|---|
 | **linfa** | Its `ConfusionMatrix` has `precision`, `recall`, `accuracy`, `f_score`, `f1_score`, `mcc`, plus ROC/AUC — and **zero agreement statistics** (grep for kappa/Krippendorff/Fleiss/Gwet in `metrics_classification.rs`: 0 hits). So it cannot supply the hard part. It could replace our confusion matrix, but everything returns **`f32`**, and we assert to 1e-12 and bootstrap on top — that is a real precision downgrade for a measurement tool. 33 transitive crates to replace ~150 lines of counting. |
 | **polars** | **175 transitive crates — the same as our entire current workspace.** It would roughly double the tree against a 1.5 MB single-binary goal. It also solves a problem we don't have: samples are nested and heterogeneous (attachments, tags, per-sample criteria, arbitrary reference objects), which is document-shaped rather than columnar, and the aggregation polars would do (`GROUP BY` tag) is already SQLite's job on data already in SQLite. Two aggregation engines over one store. |
-| **evalica** | A real Krippendorff implementation citing Krippendorff (2018) and the 2006 bootstrapping paper, with nominal/ordinal/interval/ratio distances. **Unlinkable from Rust**: `crate-type = ["cdylib"]`, no `rlib`. It is also α only — no Cohen, Fleiss or AC1. |
+| **evalica** | A real Krippendorff implementation citing Krippendorff (2018) and the 2006 bootstrapping paper. **Unlinkable from Rust**: `crate-type = ["cdylib"]`, no `rlib`. α only. |
+| **irrCAC** (Python) | Gwet's own coefficient family — AC1, Conger's κ, Fleiss, Krippendorff. Python-only, so same story as evalica: an oracle, not a dependency. |
 
 Note the `csv` question was slightly mis-framed: `csv` is for exporting *annotations to
 spreadsheets*, not for dataset construction. Datasets are JSONL, parsed with serde.
