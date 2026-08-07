@@ -390,13 +390,11 @@ multi-label classification; ICC / Spearman / Bland–Altman.
 
 ## 10. Open questions
 
+Product and sequencing only — every wire shape is settled in `CONTRACTS.md`.
+
 1. **Annotator identity** — name + token in localStorage, or something more? Leaning minimal.
-2. **`illegible`** — a confusion-matrix category or a documented exclusion? Leaning category,
-   since disagreement about legibility is itself signal.
-3. **Active learning** — batch-suggested next-N, or continuous re-ranking? Batch is simpler.
-4. **`tags`** — free-form JSON, or a declared schema per dataset that catches typos silently
-   splitting a group in two?
-5. **Generality acceptance test** — which fourth case proves §2.1? RAG faithfulness (per-claim
+2. **Active learning** — batch-suggested next-N, or continuous re-ranking? Batch is simpler.
+3. **Generality acceptance test** — which fourth case proves §2.1? RAG faithfulness (per-claim
    booleans) is cheapest and reuses checklist mode unchanged.
 
 ## 11. Meta
