@@ -2,7 +2,8 @@
 
 Draft for review. Nothing is built yet.
 
-> **Companion docs:** [`USE-CASES.md`](USE-CASES.md) — the cases the design is tested against.
+> **Companion docs:** [`CONTRACTS.md`](CONTRACTS.md) — the wire formats and type contracts.
+> [`USE-CASES.md`](USE-CASES.md) — the cases the design is tested against.
 > [`PROVIDERS.md`](PROVIDERS.md) — the provider layer and the API facts it depends on.
 > [`STACK.md`](STACK.md) — dependency selection and rationale.
 
@@ -31,8 +32,10 @@ bare score can't be optimized.
 deciding whether a judge ships are rarely the people who know what a chance-corrected
 coefficient is, and a report they can't read gets ignored or misread.
 
-- **Lead with the answer in a sentence, not a number** — "agrees with your reviewers on 72 of
-  80 judgements" before any coefficient.
+- **Scannable, not readable.** An aligned table beats prose: a reader should get the answer at
+  a glance, not after a paragraph. Every row is *label · value · basis*, where the basis says
+  what the number is a share of, so no figure appears without the thing that makes it mean
+  something.
 - **Counts for intuition, statistics for correctness.** Counts are what a reader understands;
   the coefficients decide the *assessment*. Where they disagree — as on skewed data — say so in
   words rather than leaving someone to reconcile 90% agreement with a kappa of −0.05.

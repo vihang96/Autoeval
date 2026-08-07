@@ -135,10 +135,15 @@ impl Report {
     }
 }
 
+/// Column at which the value column starts. Everything aligns to this so the eye can run
+/// straight down the numbers.
+const LABEL_W: usize = 34;
+
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let v = &self.vocabulary;
         let units = v.units(self.n_units);
+        let jt = &self.judge_vs_truth;
 
         writeln!(f, "\n\x1b[1m{}\x1b[0m", self.title)?;
         write!(
@@ -151,121 +156,86 @@ impl fmt::Display for Report {
         if self.repeats > 1 {
             write!(f, " · judge run {} times each", self.repeats)?;
         }
-        writeln!(f, "\x1b[0m")?;
+        writeln!(f, "\x1b[0m\n")?;
 
-        // --- how often it was right -------------------------------------------------------
-        let jt = &self.judge_vs_truth;
-        writeln!(f, "\n\x1b[1m  How often the judge got it right\x1b[0m")?;
-        writeln!(
+        // --- the headline table -----------------------------------------------------------
+        // Value column carries the number; basis column says what it is a share of, so no
+        // figure appears without the thing that gives it meaning.
+        row(
             f,
-            "  The judge agreed with a {} \x1b[1m{:.0}% of the time\x1b[0m — {} of {} checks.",
-            v.rater,
-            jt.percent(),
-            jt.matched,
-            jt.total
+            &format!("Agreement with {}", v.raters(self.n_raters)),
+            &format!("{:.0}%", jt.percent()),
+            &format!("{} of {} checks", jt.matched, jt.total),
         )?;
-        if self.n_raters > 1 {
-            writeln!(
-                f,
-                "  Each {} was checked against all {} {}.",
-                v.unit,
-                self.n_raters,
-                v.raters(self.n_raters)
-            )?;
-        }
 
-        // --- is that good -----------------------------------------------------------------
         match (&self.truth_ceiling, self.percent_of_ceiling()) {
-            (Some(ceiling), Some(pct)) => {
-                writeln!(f, "\n\x1b[1m  Is that good?\x1b[0m")?;
-                writeln!(
+            (Some(c), Some(pct)) => {
+                row(
                     f,
-                    "  Your {} only agree with each other on {} of {} {units}, so some are",
-                    v.raters(self.n_raters),
-                    ceiling.matched,
-                    ceiling.total
+                    &format!("{} agree with each other", cap(&v.raters(self.n_raters))),
+                    &format!("{:.0}%", c.percent()),
+                    &format!(
+                        "{} of {} {units} — the realistic ceiling",
+                        c.matched, c.total
+                    ),
                 )?;
-                writeln!(
+                row(
                     f,
-                    "  genuinely borderline and nobody would get them all \"right\". Measured"
+                    "Judge against that ceiling",
+                    &format!("{pct:.0}%",),
+                    "how much of what is achievable it reaches",
                 )?;
-                writeln!(
-                    f,
-                    "  against what a careful person could realistically manage here, the judge"
-                )?;
-                writeln!(f, "  is doing \x1b[1m{pct:.0}% as well\x1b[0m.")?;
             }
             _ => {
-                writeln!(f, "\n\x1b[1m  Is that good?\x1b[0m")?;
-                writeln!(
+                row(
                     f,
-                    "  Unknown — with a single {} there is nothing to compare against. Two",
-                    v.rater
-                )?;
-                writeln!(
-                    f,
-                    "  {} labelling the same {units} would show how much of the disagreement",
-                    v.raters(2)
-                )?;
-                writeln!(
-                    f,
-                    "  is the judge and how much is the task being ambiguous."
+                    &format!("{} agree with each other", cap(&v.raters(2))),
+                    "—",
+                    &format!("only one {} — no ceiling to compare against", v.rater),
                 )?;
             }
         }
 
-        // --- consistency ------------------------------------------------------------------
         if let Some((steady, of)) = self.judge_steady {
-            writeln!(f, "\n\x1b[1m  Is it consistent?\x1b[0m")?;
-            writeln!(
+            row(
                 f,
-                "  Asked the same {} {} times, it gave the same answer on {steady} of {of}.",
-                v.unit, self.repeats
+                "Same answer when repeated",
+                &format!("{:.0}%", 100.0 * steady as f64 / of as f64),
+                &format!("{steady} of {of} {units} over {} runs", self.repeats),
             )?;
-            writeln!(
-                f,
-                "  Its mistakes repeat rather than being random noise, so they can be traced"
-            )?;
-            writeln!(f, "  back to the prompt or the rubric.")?;
         }
 
-        // --- blind spots ------------------------------------------------------------------
+        // --- things needing attention -----------------------------------------------------
+        writeln!(f, "\n\x1b[1m  NEEDS ATTENTION\x1b[0m")?;
         let blind = self.blind_spots();
-        writeln!(f, "\n\x1b[1m  Blind spots\x1b[0m")?;
         if blind.is_empty() {
-            writeln!(
+            row(
                 f,
-                "  None — the judge uses every {} at least sometimes.",
-                v.verdict
+                "  Blind spots",
+                "none",
+                &format!("every {} gets used", v.verdict),
             )?;
         } else {
             for b in &blind {
-                writeln!(
+                row(
                     f,
-                    "  Your {} put {} {units} under \"{}\". The judge put none there — every",
-                    v.raters(self.n_raters),
-                    b.missed,
-                    b.category
+                    "Blind spot",
+                    &format!("0 of {}", b.missed),
+                    &format!("\"{}\" never assigned — all filed elsewhere", b.category),
                 )?;
-                writeln!(f, "  one went somewhere else.")?;
             }
         }
-
-        // --- trust ------------------------------------------------------------------------
-        writeln!(f, "\n\x1b[1m  How much to trust this\x1b[0m")?;
-        writeln!(
+        row(
             f,
-            "  {} {units} is a small sample. Run the same measurement on a different {}",
-            self.n_units, self.n_units
+            "Sample size",
+            &format!("{}", self.n_units),
+            &format!(
+                "{units} — that {:.0}% could really be {:.0}–{:.0}%",
+                jt.percent(),
+                100.0 * jt.raw.ci.lo,
+                100.0 * jt.raw.ci.hi
+            ),
         )?;
-        writeln!(
-            f,
-            "  {units} and that {:.0}% could land anywhere between {:.0}% and {:.0}%.",
-            jt.percent(),
-            100.0 * jt.raw.ci.lo,
-            100.0 * jt.raw.ci.hi
-        )?;
-        writeln!(f, "  Label more {units} to narrow it.")?;
 
         self.write_confusion(f)?;
         self.write_statistics(f)?;
@@ -273,38 +243,69 @@ impl fmt::Display for Report {
     }
 }
 
+/// One aligned row: label, value, and the basis that makes the value mean something.
+fn row(f: &mut fmt::Formatter<'_>, label: &str, value: &str, basis: &str) -> fmt::Result {
+    writeln!(
+        f,
+        "  {label:<LABEL_W$}\x1b[1m{value:>5}\x1b[0m   \x1b[2m{basis}\x1b[0m"
+    )
+}
+
+fn cap(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
 impl Report {
-    /// Per-category detail. Meaningful for nominal verdicts, skipped when there is no matrix.
+    /// Per-category detail. A table, because comparing categories is the whole point.
     fn write_confusion(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Some(cm) = &self.confusion else {
             return Ok(());
         };
         let v = &self.vocabulary;
+        // Widths come from the labels themselves. A fixed width silently breaks the table the
+        // moment a category name is longer than the guess.
+        let cw = self.categories.iter().map(String::len).max().unwrap_or(10) + 2;
+
+        writeln!(f, "\n\x1b[1m  PER {}\x1b[0m", v.verdict.to_uppercase())?;
+        writeln!(
+            f,
+            "  {:<cw$}{:>8}{:>12}{:>9}",
+            "", "caught", "precision", "recall"
+        )?;
+        for m in cm.per_class() {
+            let found = m.true_positives + m.false_negatives;
+            let caught = format!("{} of {}", m.true_positives, found);
+            let miss = m.recall == 0.0 && found > 0;
+            let line = format!(
+                "  {:<cw$}{caught:>8}{:>11.0}%{:>8.0}%",
+                self.label(m.category),
+                100.0 * m.precision,
+                100.0 * m.recall
+            );
+            if miss {
+                writeln!(f, "\x1b[31m{line}\x1b[0m")?;
+            } else {
+                writeln!(f, "{line}")?;
+            }
+        }
 
         writeln!(
             f,
-            "\n\x1b[1m  Where the judge and the {} differ\x1b[0m\n",
-            v.raters(self.n_raters)
+            "\n\x1b[1m  CONFUSION\x1b[0m  \x1b[2mrows = {}, columns = judge\x1b[0m",
+            v.rater
         )?;
-        // Widths come from the labels themselves. A fixed width silently breaks the table the
-        // moment a category name is longer than the guess — which "needs escalation" is.
         let w = self.categories.iter().map(String::len).max().unwrap_or(8) + 3;
-        let head = format!("{} said", v.rater);
-        let lw = self
-            .categories
-            .iter()
-            .map(String::len)
-            .chain(std::iter::once(head.len()))
-            .max()
-            .unwrap_or(16)
-            + 2;
-        write!(f, "{head:>lw$}")?;
+        write!(f, "  {:<cw$}", "")?;
         for c in cm.categories() {
             write!(f, "{:>w$}", self.label(c))?;
         }
-        writeln!(f, "   \x1b[2m(judge said)\x1b[0m")?;
+        writeln!(f)?;
         for truth in cm.categories() {
-            write!(f, "{:>lw$}", self.label(truth))?;
+            write!(f, "  {:<cw$}", self.label(truth))?;
             for pred in cm.categories() {
                 let n = cm.count(truth, pred);
                 if truth == pred {
@@ -317,40 +318,14 @@ impl Report {
             }
             writeln!(f)?;
         }
-        writeln!(
-            f,
-            "\n\x1b[2m  bold = agreed, red = disagreed. read each row across.\x1b[0m"
-        )?;
-
-        writeln!(
-            f,
-            "\n  Per {}, how often the judge got it right:",
-            v.verdict
-        )?;
-        let cw = self.categories.iter().map(String::len).max().unwrap_or(10) + 2;
-        for m in cm.per_class() {
-            let found = m.true_positives + m.false_negatives;
-            let pct = if found == 0 {
-                0.0
-            } else {
-                100.0 * m.true_positives as f64 / found as f64
-            };
-            writeln!(
-                f,
-                "    {:<cw$} caught {} of {} ({pct:.0}%)",
-                self.label(m.category),
-                m.true_positives,
-                found
-            )?;
-        }
         Ok(())
     }
 
-    /// The coefficients. Deliberately last: the prose above should stand without them.
+    /// The coefficients. Last, because the table above should stand without them.
     fn write_statistics(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             f,
-            "\n\x1b[1m  Statistics\x1b[0m  \x1b[2m(chance-corrected; 95% bootstrap intervals)\x1b[0m"
+            "\n\x1b[1m  STATISTICS\x1b[0m  \x1b[2mchance-corrected, 95% interval\x1b[0m"
         )?;
         let rows = [
             ("judge vs itself", self.judge_self.as_ref()),
@@ -364,20 +339,15 @@ impl Report {
             let Some(e) = est else { continue };
             writeln!(
                 f,
-                "    {name:<22} {:>6.3}  [{:.2}–{:.2}]",
+                "  {name:<24}{:>7.3}   \x1b[2m[{:.2}–{:.2}]\x1b[0m",
                 e.point, e.ci.lo, e.ci.hi
             )?;
         }
         if let Some(cm) = &self.confusion {
+            writeln!(f, "  {:<24}{:>7.3}", "accuracy", cm.accuracy())?;
             writeln!(
                 f,
-                "    {:<22} {:>6.3}  \x1b[2mshare matched outright\x1b[0m",
-                "accuracy",
-                cm.accuracy()
-            )?;
-            writeln!(
-                f,
-                "    {:<22} {:>6.3}  \x1b[2mtreats every {} equally, so a missed rare one shows\x1b[0m",
+                "  {:<24}{:>7.3}   \x1b[2mweights every {} equally\x1b[0m",
                 "macro F1",
                 cm.macro_avg().f1,
                 self.vocabulary.verdict
@@ -424,10 +394,11 @@ mod tests {
     #[test]
     fn renders_without_a_ceiling_or_repeats() {
         let out = minimal().to_string();
-        assert!(out.contains("How often the judge got it right"));
-        // No ceiling: say so plainly rather than omitting the section or dividing by nothing.
-        assert!(out.contains("Unknown"), "{out}");
-        assert!(!out.contains("Is it consistent?"), "{out}");
+        assert!(out.contains("Agreement with"), "{out}");
+        // No ceiling: say so in the row rather than omitting it or dividing by nothing.
+        assert!(out.contains("no ceiling to compare against"), "{out}");
+        // No repeats: the consistency row is absent entirely.
+        assert!(!out.contains("Same answer when repeated"), "{out}");
     }
 
     #[test]
@@ -456,7 +427,7 @@ mod tests {
         assert_eq!(blind.len(), 1);
         assert_eq!(blind[0].category, "b");
         assert_eq!(blind[0].missed, 3);
-        assert!(r.to_string().contains("The judge put none there"));
+        assert!(r.to_string().contains("never assigned"), "{}", r);
     }
 
     /// The vocabulary is what keeps this domain-agnostic — nothing says "ticket".
@@ -470,7 +441,7 @@ mod tests {
         };
         let out = r.to_string();
         assert!(out.contains("4 kernels"), "{out}");
-        assert!(out.contains("agreed with a engineer"), "{out}");
+        assert!(out.contains("Agreement with engineer"), "{out}");
         assert!(!out.to_lowercase().contains("ticket"), "{out}");
     }
 }
