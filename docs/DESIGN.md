@@ -331,7 +331,7 @@ Each one, if violated, produces plausible numbers that are wrong — worse than 
 
 ```
 crates/
-  agreement/   pure stats, no I/O — validated against R's `irr`
+  agreement/   pure stats, no I/O — validated by hand + an evalica oracle
   core/        Sample, Judge, Criterion, Verdict, Rubric, Report
   provider/    trait + capability descriptor + two impls
   store/       SQLite: runs, verdicts, annotations, rubric drafts, cache
