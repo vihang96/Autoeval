@@ -9,9 +9,11 @@
 use rand::Rng;
 
 mod bootstrap;
+mod confusion;
 mod nominal;
 
 pub use bootstrap::{Ci, DEFAULT_LEVEL, DEFAULT_RESAMPLES};
+pub use confusion::{ClassMetrics, Confusion, MacroAverages};
 
 /// A category code. Callers map their own labels to codes and back.
 pub type Category = u16;
@@ -88,10 +90,11 @@ impl Ratings {
 pub enum Metric {
     /// Observed agreement, uncorrected for chance. Makes the prevalence paradox visible.
     PercentAgreement,
-    /// Cohen's kappa. Exactly two raters, nominal.
+    /// Cohen's kappa. Exactly two raters, nominal, per-rater marginals.
     CohenKappa,
-    /// Krippendorff's alpha, nominal difference function. Any rater count, tolerates missing.
-    KrippendorffAlpha,
+    /// Fleiss' kappa. Any rater count, constant ratings per item, pooled marginals.
+    /// Generalises Scott's pi rather than Cohen's kappa — see `nominal::fleiss_kappa`.
+    FleissKappa,
     /// Gwet's AC1. Chance-corrected but robust to skewed marginals.
     GwetAc1,
 }
@@ -117,8 +120,8 @@ pub enum Error {
     TooFew,
     /// Cohen's kappa is defined for exactly two raters.
     NeedsExactlyTwoRaters,
-    /// Implemented in a later milestone.
-    NotImplemented(Metric),
+    /// Fleiss' kappa and AC1 need the same number of ratings on every item.
+    RaggedRatingCounts,
 }
 
 impl std::fmt::Display for Error {
@@ -130,7 +133,9 @@ impl std::fmt::Display for Error {
             Self::NeedsExactlyTwoRaters => {
                 write!(f, "Cohen's kappa requires exactly two raters")
             }
-            Self::NotImplemented(m) => write!(f, "{m:?} is not implemented yet"),
+            Self::RaggedRatingCounts => {
+                write!(f, "every item must carry the same number of ratings")
+            }
         }
     }
 }
@@ -153,8 +158,8 @@ fn point_estimate(ratings: &Ratings, metric: Metric) -> Result<f64, Error> {
     match metric {
         Metric::PercentAgreement => nominal::percent_agreement(ratings),
         Metric::CohenKappa => nominal::cohen_kappa(ratings),
-        // Milestone 1 continues: alpha tolerates missing data, AC1 survives skew.
-        Metric::KrippendorffAlpha | Metric::GwetAc1 => Err(Error::NotImplemented(metric)),
+        Metric::FleissKappa => nominal::fleiss_kappa(ratings),
+        Metric::GwetAc1 => nominal::gwet_ac1(ratings),
     }
 }
 
@@ -170,6 +175,15 @@ mod tests {
         rows.extend(std::iter::repeat_n(vec![0, 1], 5));
         rows.extend(std::iter::repeat_n(vec![1, 0], 10));
         rows.extend(std::iter::repeat_n(vec![1, 1], 15));
+        Ratings::complete(rows).unwrap()
+    }
+
+    /// 90 (0,0), 5 (0,1), 5 (1,0), 0 (1,1). Both raters are 95/5, so pe = 0.905 exceeds
+    /// po = 0.90 and kappa goes negative despite nine items in ten agreeing.
+    fn paradox_90_5_5_0() -> Ratings {
+        let mut rows = vec![vec![0, 0]; 90];
+        rows.extend(std::iter::repeat_n(vec![0, 1], 5));
+        rows.extend(std::iter::repeat_n(vec![1, 0], 5));
         Ratings::complete(rows).unwrap()
     }
 
@@ -208,10 +222,7 @@ mod tests {
     /// kappa 0.74. The paradox needs the disagreements to be about what chance predicts.
     #[test]
     fn skewed_marginals_collapse_kappa_despite_high_agreement() {
-        let mut rows = vec![vec![0, 0]; 90];
-        rows.extend(std::iter::repeat_n(vec![0, 1], 5));
-        rows.extend(std::iter::repeat_n(vec![1, 0], 5));
-        let r = Ratings::complete(rows).unwrap();
+        let r = paradox_90_5_5_0();
 
         let pa = point_estimate(&r, Metric::PercentAgreement).unwrap();
         let k = point_estimate(&r, Metric::CohenKappa).unwrap();
@@ -231,12 +242,65 @@ mod tests {
         assert_eq!(judge_only.row(0), &[Some(0), Some(0)]);
     }
 
+    /// Hand-derived on the classic table: pooled p = (0.55, 0.45), so Fleiss chance =
+    /// 0.505 and kappa = (0.70 - 0.505)/0.495 = 0.393939...
+    ///
+    /// Note this is NOT Cohen's 0.40. The two raters have different marginals (0.5/0.5 vs
+    /// 0.6/0.4), and Fleiss pools them while Cohen does not. Both values are correct.
     #[test]
-    fn unimplemented_metrics_error_rather_than_panic() {
+    fn fleiss_differs_from_cohen_when_marginals_differ() {
         let r = classic_2x2();
+        let fleiss = point_estimate(&r, Metric::FleissKappa).unwrap();
+        let cohen = point_estimate(&r, Metric::CohenKappa).unwrap();
+        assert!((fleiss - 0.393_939_393_939_39).abs() < 1e-12, "{fleiss}");
+        assert!((cohen - 0.40).abs() < 1e-12, "{cohen}");
+        assert!(fleiss < cohen);
+    }
+
+    /// The cross-implementation check: where both raters share a marginal distribution,
+    /// Fleiss' kappa and Cohen's kappa must agree exactly. Two independently written code
+    /// paths forced to the same number — a stronger correctness signal than either fixture
+    /// alone, since a transcription slip in one is unlikely to be mirrored in the other.
+    #[test]
+    fn fleiss_equals_cohen_when_marginals_match() {
+        let r = paradox_90_5_5_0(); // both raters are 95/5
+        let fleiss = point_estimate(&r, Metric::FleissKappa).unwrap();
+        let cohen = point_estimate(&r, Metric::CohenKappa).unwrap();
+        assert!(
+            (fleiss - cohen).abs() < 1e-12,
+            "fleiss {fleiss} vs cohen {cohen}"
+        );
+        assert!((fleiss - (-0.052_631_578_947_368)).abs() < 1e-9, "{fleiss}");
+    }
+
+    /// AC1 is in the set precisely because it survives the case that guts kappa: chance =
+    /// (1/(2-1)) * (0.95*0.05 + 0.05*0.95) = 0.095, so AC1 = (0.90-0.095)/0.905 = 0.8895.
+    #[test]
+    fn ac1_survives_the_prevalence_paradox_that_guts_kappa() {
+        let r = paradox_90_5_5_0();
+        let ac1 = point_estimate(&r, Metric::GwetAc1).unwrap();
+        let kappa = point_estimate(&r, Metric::CohenKappa).unwrap();
+        assert!((ac1 - 0.889_502_762_430_939).abs() < 1e-9, "{ac1}");
+        assert!(kappa < 0.0 && ac1 > 0.85, "ac1 {ac1} vs kappa {kappa}");
+    }
+
+    #[test]
+    fn fleiss_handles_more_than_two_raters() {
+        // 3 raters, 2 items, unanimous on both.
+        let r = Ratings::complete(vec![vec![0, 0, 0], vec![1, 1, 1]]).unwrap();
+        assert!((point_estimate(&r, Metric::FleissKappa).unwrap() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn ragged_rating_counts_are_rejected_not_guessed() {
+        let r = Ratings::new(vec![
+            vec![Some(0), Some(0), Some(1)],
+            vec![Some(1), Some(1), None], // only two ratings
+        ])
+        .unwrap();
         assert!(matches!(
-            agreement(&r, Metric::GwetAc1),
-            Err(Error::NotImplemented(Metric::GwetAc1))
+            point_estimate(&r, Metric::FleissKappa),
+            Err(Error::RaggedRatingCounts)
         ));
     }
 }

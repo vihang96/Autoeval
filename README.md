@@ -1,4 +1,4 @@
-# autoeval
+# Autoeval
 
 An evaluation harness built on LLM-as-judge — and, because a judge you haven't measured is not
 a measuring instrument, a way to measure and improve the judges themselves.
