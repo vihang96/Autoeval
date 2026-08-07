@@ -15,20 +15,47 @@ const METRICS: [Metric; 4] = [
     Metric::GwetAc1,
 ];
 
-/// Rectangular complete ratings: 2..=25 items, 2..=5 raters, up to 4 categories.
-fn ratings_strategy() -> impl Strategy<Value = Vec<Vec<Category>>> {
-    (2usize..=25, 2usize..=5).prop_flat_map(|(items, raters)| {
+/// Rectangular complete ratings: 2..=25 items, `raters` raters, up to 4 categories.
+fn ratings_of(raters: impl Strategy<Value = usize>) -> impl Strategy<Value = Vec<Vec<Category>>> {
+    (2usize..=25, raters).prop_flat_map(|(items, raters)| {
         proptest::collection::vec(proptest::collection::vec(0u16..4, raters), items)
     })
 }
 
-/// Metrics that accept more than two raters.
-fn multi_rater_metrics(n_raters: usize) -> Vec<Metric> {
+fn ratings_strategy() -> impl Strategy<Value = Vec<Vec<Category>>> {
+    ratings_of(2usize..=5)
+}
+
+/// The metrics defined at this rater count: Cohen's kappa is two-rater only.
+fn applicable_metrics(n_raters: usize) -> impl Iterator<Item = Metric> {
     METRICS
-        .iter()
-        .copied()
-        .filter(|m| n_raters == 2 || !matches!(m, Metric::CohenKappa))
-        .collect()
+        .into_iter()
+        .filter(move |m| n_raters == 2 || !matches!(m, Metric::CohenKappa))
+}
+
+/// The point estimate alone. Every strategy here produces well-formed input, so the error
+/// cases of `agreement` are unreachable and worth unwrapping rather than threading through.
+fn point(ratings: &Ratings, metric: Metric) -> f64 {
+    agreement(ratings, metric).unwrap().point
+}
+
+/// Assert that rewriting each row leaves every applicable metric exactly where it was.
+fn assert_unmoved_by(
+    rows: Vec<Vec<Category>>,
+    what: &str,
+    rewrite: impl Fn(&[Category]) -> Vec<Category>,
+) -> Result<(), TestCaseError> {
+    let n_raters = rows[0].len();
+    let rewritten: Vec<Vec<Category>> = rows.iter().map(|row| rewrite(row)).collect();
+
+    let before = Ratings::complete(rows).unwrap();
+    let after = Ratings::complete(rewritten).unwrap();
+
+    for m in applicable_metrics(n_raters) {
+        let (x, y) = (point(&before, m), point(&after, m));
+        prop_assert!((x - y).abs() < 1e-9, "{m:?}: {x} vs {y} after {what}");
+    }
+    Ok(())
 }
 
 proptest! {
@@ -39,13 +66,13 @@ proptest! {
     fn estimates_stay_in_bounds(rows in ratings_strategy()) {
         let n_raters = rows[0].len();
         let r = Ratings::complete(rows).unwrap();
-        for m in multi_rater_metrics(n_raters) {
-            let e = agreement(&r, m).unwrap();
-            prop_assert!(e.point.is_finite(), "{m:?} produced {}", e.point);
+        for m in applicable_metrics(n_raters) {
+            let p = point(&r, m);
+            prop_assert!(p.is_finite(), "{m:?} produced {p}");
             let lower = if matches!(m, Metric::PercentAgreement) { 0.0 } else { -1.0 };
             prop_assert!(
-                e.point >= lower - 1e-9 && e.point <= 1.0 + 1e-9,
-                "{m:?} = {} outside [{lower}, 1]", e.point
+                p >= lower - 1e-9 && p <= 1.0 + 1e-9,
+                "{m:?} = {p} outside [{lower}, 1]"
             );
         }
     }
@@ -58,9 +85,9 @@ proptest! {
     ) {
         let rows: Vec<Vec<Category>> = cats.iter().map(|&c| vec![c; n_raters]).collect();
         let r = Ratings::complete(rows).unwrap();
-        for m in multi_rater_metrics(n_raters) {
-            let e = agreement(&r, m).unwrap();
-            prop_assert!((e.point - 1.0).abs() < 1e-9, "{m:?} = {}", e.point);
+        for m in applicable_metrics(n_raters) {
+            let p = point(&r, m);
+            prop_assert!((p - 1.0).abs() < 1e-9, "{m:?} = {p}");
         }
     }
 
@@ -68,39 +95,15 @@ proptest! {
     /// renaming them must not move any number. Catches accidental use of a label as a value.
     #[test]
     fn relabeling_categories_changes_nothing(rows in ratings_strategy(), shift in 1u16..4) {
-        let n_raters = rows[0].len();
-        let relabeled: Vec<Vec<Category>> = rows
-            .iter()
-            .map(|row| row.iter().map(|c| (c + shift) % 4).collect())
-            .collect();
-
-        let a = Ratings::complete(rows).unwrap();
-        let b = Ratings::complete(relabeled).unwrap();
-
-        for m in multi_rater_metrics(n_raters) {
-            let x = agreement(&a, m).unwrap().point;
-            let y = agreement(&b, m).unwrap().point;
-            prop_assert!((x - y).abs() < 1e-9, "{m:?}: {x} vs {y} after relabel");
-        }
+        assert_unmoved_by(rows, "relabel", |row| {
+            row.iter().map(|c| (c + shift) % 4).collect()
+        })?;
     }
 
     /// Raters are exchangeable, so reversing the column order must not move any number.
     #[test]
     fn reversing_rater_order_changes_nothing(rows in ratings_strategy()) {
-        let n_raters = rows[0].len();
-        let reversed: Vec<Vec<Category>> = rows
-            .iter()
-            .map(|row| row.iter().rev().copied().collect())
-            .collect();
-
-        let a = Ratings::complete(rows).unwrap();
-        let b = Ratings::complete(reversed).unwrap();
-
-        for m in multi_rater_metrics(n_raters) {
-            let x = agreement(&a, m).unwrap().point;
-            let y = agreement(&b, m).unwrap().point;
-            prop_assert!((x - y).abs() < 1e-9, "{m:?}: {x} vs {y} after reversal");
-        }
+        assert_unmoved_by(rows, "reversal", |row| row.iter().rev().copied().collect())?;
     }
 
     /// Fleiss' kappa generalises Scott's pi, so it coincides with Cohen's kappa exactly when
@@ -119,8 +122,8 @@ proptest! {
             cats.iter().zip(&b).map(|(&x, &y)| vec![x, y]).collect();
 
         let r = Ratings::complete(rows).unwrap();
-        let cohen = agreement(&r, Metric::CohenKappa).unwrap().point;
-        let fleiss = agreement(&r, Metric::FleissKappa).unwrap().point;
+        let cohen = point(&r, Metric::CohenKappa);
+        let fleiss = point(&r, Metric::FleissKappa);
         prop_assert!((cohen - fleiss).abs() < 1e-9, "cohen {cohen} vs fleiss {fleiss}");
     }
 
@@ -138,8 +141,8 @@ proptest! {
     #[test]
     fn ac1_is_never_below_fleiss(rows in ratings_strategy()) {
         let r = Ratings::complete(rows).unwrap();
-        let fleiss = agreement(&r, Metric::FleissKappa).unwrap().point;
-        let ac1 = agreement(&r, Metric::GwetAc1).unwrap().point;
+        let fleiss = point(&r, Metric::FleissKappa);
+        let ac1 = point(&r, Metric::GwetAc1);
         prop_assert!(ac1 >= fleiss - 1e-9, "ac1 {ac1} below fleiss {fleiss}");
     }
 
@@ -149,14 +152,10 @@ proptest! {
     /// smaller, so its statistic is never larger, with equality exactly when the two raters
     /// share a marginal distribution — which is what the matched-marginals test above pins.
     #[test]
-    fn fleiss_never_exceeds_cohen_on_two_raters(
-        rows in (2usize..=25).prop_flat_map(|items| {
-            proptest::collection::vec(proptest::collection::vec(0u16..4, 2), items)
-        }),
-    ) {
+    fn fleiss_never_exceeds_cohen_on_two_raters(rows in ratings_of(Just(2))) {
         let r = Ratings::complete(rows).unwrap();
-        let cohen = agreement(&r, Metric::CohenKappa).unwrap().point;
-        let fleiss = agreement(&r, Metric::FleissKappa).unwrap().point;
+        let cohen = point(&r, Metric::CohenKappa);
+        let fleiss = point(&r, Metric::FleissKappa);
         prop_assert!(fleiss <= cohen + 1e-9, "fleiss {fleiss} exceeds cohen {cohen}");
     }
 }

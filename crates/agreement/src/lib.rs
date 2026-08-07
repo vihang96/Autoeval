@@ -30,7 +30,7 @@ pub struct Ratings {
 impl Ratings {
     /// Build from a rectangular matrix. Fails if rows have differing widths.
     pub fn new(rows: Vec<Vec<Option<Category>>>) -> Result<Self, Error> {
-        let n_raters = rows.first().map(Vec::len).unwrap_or(0);
+        let n_raters = rows.first().map_or(0, Vec::len);
         if rows.iter().any(|r| r.len() != n_raters) {
             return Err(Error::Ragged);
         }
@@ -58,18 +58,26 @@ impl Ratings {
         &self.rows[i]
     }
 
+    /// Items in order, each row one item's ratings.
+    pub fn rows(&self) -> impl Iterator<Item = &[Option<Category>]> {
+        self.rows.iter().map(Vec::as_slice)
+    }
+
     /// Keep only the given rater columns. This is how a caller takes the "humans only" or
     /// "judge repeats only" slice.
     pub fn select_raters(&self, raters: &[usize]) -> Result<Self, Error> {
         if raters.iter().any(|&r| r >= self.n_raters) {
             return Err(Error::NoSuchRater);
         }
-        Self::new(
-            self.rows
+        // Every row is built to the same width, so the raggedness check in `new` cannot fire.
+        Ok(Self {
+            rows: self
+                .rows
                 .iter()
                 .map(|row| raters.iter().map(|&r| row[r]).collect())
                 .collect(),
-        )
+            n_raters: raters.len(),
+        })
     }
 
     /// Resample items with replacement — the bootstrap step.
@@ -167,24 +175,25 @@ fn point_estimate(ratings: &Ratings, metric: Metric) -> Result<f64, Error> {
 mod tests {
     use super::*;
 
+    /// Two raters, two categories, given as cell counts in reading order:
+    /// `(0,0)`, `(0,1)`, `(1,0)`, `(1,1)`.
+    fn table_2x2(cells: [usize; 4]) -> Ratings {
+        let rows = std::iter::zip([[0, 0], [0, 1], [1, 0], [1, 1]], cells)
+            .flat_map(|(pair, n)| std::iter::repeat_n(pair.to_vec(), n))
+            .collect();
+        Ratings::complete(rows).unwrap()
+    }
+
     /// 2x2 with a known answer: 20 (0,0), 5 (0,1), 10 (1,0), 15 (1,1).
     /// po = 35/50 = 0.70; pe = 0.5*0.6 + 0.5*0.4 = 0.50; kappa = 0.40.
     fn classic_2x2() -> Ratings {
-        let mut rows = Vec::new();
-        rows.extend(std::iter::repeat_n(vec![0, 0], 20));
-        rows.extend(std::iter::repeat_n(vec![0, 1], 5));
-        rows.extend(std::iter::repeat_n(vec![1, 0], 10));
-        rows.extend(std::iter::repeat_n(vec![1, 1], 15));
-        Ratings::complete(rows).unwrap()
+        table_2x2([20, 5, 10, 15])
     }
 
     /// 90 (0,0), 5 (0,1), 5 (1,0), 0 (1,1). Both raters are 95/5, so pe = 0.905 exceeds
     /// po = 0.90 and kappa goes negative despite nine items in ten agreeing.
     fn paradox_90_5_5_0() -> Ratings {
-        let mut rows = vec![vec![0, 0]; 90];
-        rows.extend(std::iter::repeat_n(vec![0, 1], 5));
-        rows.extend(std::iter::repeat_n(vec![1, 0], 5));
-        Ratings::complete(rows).unwrap()
+        table_2x2([90, 5, 5, 0])
     }
 
     #[test]

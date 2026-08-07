@@ -1,7 +1,28 @@
 //! Nominal-scale agreement statistics.
 
 use crate::{Category, Error, Ratings};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+
+/// How many raters chose each category on one item. Missing ratings are dropped.
+type ItemCounts = BTreeMap<Category, usize>;
+
+fn item_counts(row: &[Option<Category>]) -> ItemCounts {
+    let mut counts = ItemCounts::new();
+    for cat in row.iter().flatten() {
+        *counts.entry(*cat).or_default() += 1;
+    }
+    counts
+}
+
+/// Fraction of the `n * (n - 1)` ordered rater pairs on one item that concur.
+///
+/// The single definition of "observed agreement on an item" in the crate: percent agreement,
+/// Fleiss and AC1 all mean this by it, and all three read it from here.
+fn pair_agreement(counts: &ItemCounts, n_ratings: usize) -> f64 {
+    let n = n_ratings as f64;
+    let sum_sq: f64 = counts.values().map(|&c| (c * c) as f64).sum();
+    (sum_sq - n) / (n * (n - 1.0))
+}
 
 /// Per-item category counts, plus the pooled category proportions.
 ///
@@ -10,7 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 /// inspection rather than by trust.
 struct CountMatrix {
     /// `counts[item][category] = how many raters chose it`. Only present categories are keyed.
-    counts: Vec<BTreeMap<Category, usize>>,
+    counts: Vec<ItemCounts>,
     /// Ratings per item. Must be constant across items.
     n_per_item: usize,
     /// Pooled proportion of all assignments landing in each category.
@@ -28,27 +49,25 @@ impl CountMatrix {
 
         let mut counts = Vec::with_capacity(r.n_items());
         let mut n_per_item = None;
-        let mut totals: BTreeMap<Category, usize> = BTreeMap::new();
 
-        for i in 0..r.n_items() {
-            let mut row: BTreeMap<Category, usize> = BTreeMap::new();
-            for cat in r.row(i).iter().flatten() {
-                *row.entry(*cat).or_default() += 1;
-                *totals.entry(*cat).or_default() += 1;
-            }
-            let present: usize = row.values().sum();
+        for row in r.rows() {
+            let row_counts = item_counts(row);
+            let present: usize = row_counts.values().sum();
             if present < 2 {
                 return Err(Error::TooFew);
             }
-            match n_per_item {
-                None => n_per_item = Some(present),
-                Some(n) if n != present => return Err(Error::RaggedRatingCounts),
-                _ => {}
+            if *n_per_item.get_or_insert(present) != present {
+                return Err(Error::RaggedRatingCounts);
             }
-            counts.push(row);
+            counts.push(row_counts);
         }
 
         let n_per_item = n_per_item.ok_or(Error::TooFew)?;
+        let mut totals: BTreeMap<Category, usize> = BTreeMap::new();
+        for (&cat, &c) in counts.iter().flatten() {
+            *totals.entry(cat).or_default() += c;
+        }
+
         let denom = (counts.len() * n_per_item) as f64;
         let p = totals
             .into_iter()
@@ -64,14 +83,10 @@ impl CountMatrix {
 
     /// Mean observed agreement: for each item, the fraction of rater *pairs* that concur.
     fn observed(&self) -> f64 {
-        let n = self.n_per_item as f64;
         let per_item: f64 = self
             .counts
             .iter()
-            .map(|row| {
-                let sum_sq: f64 = row.values().map(|&c| (c * c) as f64).sum();
-                (sum_sq - n) / (n * (n - 1.0))
-            })
+            .map(|row| pair_agreement(row, self.n_per_item))
             .sum();
         per_item / self.counts.len() as f64
     }
@@ -81,8 +96,8 @@ impl CountMatrix {
     }
 }
 
-/// Shared final step. Both statistics are `(observed - chance) / (1 - chance)`; only the
-/// chance model differs.
+/// Shared final step. Cohen, Fleiss and AC1 are all `(observed - chance) / (1 - chance)`; only
+/// the chance model differs.
 fn chance_corrected(observed: f64, chance: f64) -> f64 {
     if (1.0 - chance).abs() < f64::EPSILON {
         // Chance agreement is total (one category used throughout), so the statistic is
@@ -140,21 +155,13 @@ pub fn percent_agreement(r: &Ratings) -> Result<f64, Error> {
     let mut total = 0.0;
     let mut counted = 0usize;
 
-    for i in 0..r.n_items() {
-        let present: Vec<Category> = r.row(i).iter().flatten().copied().collect();
-        if present.len() < 2 {
+    for row in r.rows() {
+        let counts = item_counts(row);
+        let present: usize = counts.values().sum();
+        if present < 2 {
             continue;
         }
-        let pairs = present.len() * (present.len() - 1) / 2;
-        let mut agreeing = 0usize;
-        for a in 0..present.len() {
-            for b in (a + 1)..present.len() {
-                if present[a] == present[b] {
-                    agreeing += 1;
-                }
-            }
-        }
-        total += agreeing as f64 / pairs as f64;
+        total += pair_agreement(&counts, present);
         counted += 1;
     }
 
@@ -175,11 +182,13 @@ pub fn cohen_kappa(r: &Ratings) -> Result<f64, Error> {
 
     let mut n = 0.0;
     let mut observed = 0.0;
-    let mut marg_a: HashMap<Category, f64> = HashMap::new();
-    let mut marg_b: HashMap<Category, f64> = HashMap::new();
+    // Ordered maps, so the marginal sum below adds its terms in a fixed order and the
+    // statistic is bit-for-bit reproducible across runs.
+    let mut marg_a: BTreeMap<Category, f64> = BTreeMap::new();
+    let mut marg_b: BTreeMap<Category, f64> = BTreeMap::new();
 
-    for i in 0..r.n_items() {
-        let (Some(a), Some(b)) = (r.row(i)[0], r.row(i)[1]) else {
+    for row in r.rows() {
+        let (Some(a), Some(b)) = (row[0], row[1]) else {
             continue; // pairwise deletion
         };
         n += 1.0;
@@ -200,15 +209,5 @@ pub fn cohen_kappa(r: &Ratings) -> Result<f64, Error> {
         .map(|(cat, count)| (count / n) * (marg_b.get(cat).copied().unwrap_or(0.0) / n))
         .sum();
 
-    // Total agreement with a single category used by both raters: pe == 1, kappa undefined.
-    // Report perfect agreement rather than NaN.
-    if (1.0 - pe).abs() < f64::EPSILON {
-        return Ok(if (po - 1.0).abs() < f64::EPSILON {
-            1.0
-        } else {
-            0.0
-        });
-    }
-
-    Ok((po - pe) / (1.0 - pe))
+    Ok(chance_corrected(po, pe))
 }

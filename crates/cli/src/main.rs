@@ -63,39 +63,39 @@ enum RubricAction {
     Export,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let _ = dotenvy::dotenv();
+fn init_tracing() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "autoeval=info".into()),
         )
         .init();
+}
 
-    let cli = Cli::parse();
-    match cli.command {
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let _ = dotenvy::dotenv();
+    init_tracing();
+
+    use RubricAction::{Export, Gen, Review};
+    match Cli::parse().command {
         Command::Run { judge, dataset } => {
-            tracing::info!(judge, ?dataset, "run: not implemented yet");
+            tracing::info!(judge, ?dataset, "run: not implemented yet")
         }
         Command::Variance { judge, repeats } => {
-            tracing::info!(judge, repeats, "variance: not implemented yet");
+            tracing::info!(judge, repeats, "variance: not implemented yet")
         }
-        Command::Annotate { open } => {
-            tracing::info!(open, "annotate: not implemented yet");
+        Command::Annotate { open } => tracing::info!(open, "annotate: not implemented yet"),
+        Command::Align { judge, by } => tracing::info!(judge, ?by, "align: not implemented yet"),
+        Command::Rubric {
+            action: Gen { dataset },
+        } => tracing::info!(dataset, "rubric gen: not implemented yet"),
+        Command::Rubric {
+            action: Review { open },
+        } => tracing::info!(open, "rubric review: not implemented yet"),
+        Command::Rubric { action: Export } => {
+            tracing::info!("rubric export: not implemented yet")
         }
-        Command::Align { judge, by } => {
-            tracing::info!(judge, ?by, "align: not implemented yet");
-        }
-        Command::Rubric { action } => match action {
-            RubricAction::Gen { dataset } => {
-                tracing::info!(dataset, "rubric gen: not implemented yet")
-            }
-            RubricAction::Review { open } => {
-                tracing::info!(open, "rubric review: not implemented yet")
-            }
-            RubricAction::Export => tracing::info!("rubric export: not implemented yet"),
-        },
     }
     Ok(())
 }
