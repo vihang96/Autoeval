@@ -43,6 +43,51 @@ One sample per line.
 **Dataset identity** is the content hash of the file. A run records it, so a report can say
 whether it describes the data you are looking at now.
 
+### Agent traces and other large structured outputs
+
+**There is no `trace` field and there will not be one.** An agent trace — messages, tool calls,
+tool results, final answer — is what the system produced, so it is `output`, which is already
+opaque JSON:
+
+```jsonc
+{
+  "id": "task-0412",
+  "input":  { "task": "Refund the duplicate charge on invoice 4412" },
+  "output": {
+    "steps": [
+      { "thought": "...", "tool": "search_invoices", "args": {"q": "4412"},
+        "result": {"ok": true, "hits": 1} },
+      { "thought": "...", "tool": "issue_refund", "args": {"id": "4412", "amount": 89.00},
+        "result": {"ok": false, "error": "amount exceeds auto-approve limit"} }
+    ],
+    "answer": "I couldn't complete the refund — it needs manager approval."
+  }
+}
+```
+
+Giving traces a typed field would mean core knows what a tool call is, and the next framework's
+trace shape would not fit it. Leaving them in `output` is the whole point of §2.1: criteria
+address into the structure by selector (§3), and core never parses it.
+
+Three consequences worth stating, because they are what make agentic evals work here:
+
+- **Per-step judging is target expansion, not a new mode.** `target = "output.steps[*]"` yields
+  one verdict per step (§3). Whole-trajectory judging is just `target = "output"`. Both, on the
+  same run, is two criteria.
+- **Step counts vary by sample**, so verdicts per sample vary too. This is exactly the ragged
+  shape Krippendorff's α was kept for (`DESIGN.md` §6) — no extra machinery.
+- **Tool outcomes are objective.** "Did `issue_refund` return `ok`?" needs no judge and no
+  annotator: it is `source = program` (§4.2), scored by a script. Agentic evals are the case
+  where judge-vs-program gives you a real accuracy number at zero annotation cost, and the
+  judge is then only asked the parts that genuinely need judgement.
+
+⟨decide⟩ Traces are large — a few hundred KB each is ordinary, which makes a JSONL dataset
+awkward to diff and slow to hash. Proposal: reserve `{"$ref": "traces/task-0412.json"}` as a
+resolvable value anywhere in `input` / `output` / `reference`, loaded relative to the dataset
+file. That is a transport concern, not domain interpretation, so it does not breach §2.1.
+**Reserve the key now even if resolution ships later** — a trace that legitimately contains
+`"$ref"` makes this breaking to add afterwards, and reserving costs nothing.
+
 ⟨decide⟩ Should `tags` values be allowed to be arrays (`"language": ["hi","en"]`)? It makes
 multi-label slicing natural and `GROUP BY` harder. Leaning no for v0.1.
 
@@ -58,8 +103,8 @@ A criterion is the unit a verdict attaches to. They come from the judge's pool, 
   "id": "c1",                          // required. unique within its pool.
   "text": "Advises seeking emergency care immediately",   // what the judge is asked
   "target": "output.response",         // what it is asked about. see §3.
-  "type": "bool",                      // bool | enum | continuous
-  "values": ["correct","wrong","missing","illegible"],    // enum only. closed set.
+  "type": "bool",                      // bool | enum | ordinal | continuous
+  "values": ["correct","wrong","missing","illegible"],    // enum/ordinal. closed set, ordered.
   "weight": 1.0,                       // optional. aggregation only; default 1.
   "kind": "should_have"                // optional. must_have | must_not_have | should_have
 }
@@ -68,8 +113,45 @@ A criterion is the unit a verdict attaches to. They come from the judge's pool, 
 `weight` and `kind` are **our extension** beyond arXiv:2503.23339 and **default off** — plain
 mean unless configured (`USE-CASES.md` §2).
 
-`type` gates which statistics are legal downstream, as a hard error. `continuous` is accepted by
-the schema and rejected at report time in v0.1.
+### `type` — what it stores, and what it gates
+
+`type` does two jobs: it says what `Value` variant the verdict holds, and it gates which
+statistics are legal downstream, as a hard error rather than a coercion.
+
+| `type` | Stored as | Agreement treatment | Status |
+|---|---|---|---|
+| `bool` | `Value::Bool(bool)` | nominal, two categories | v0.1 |
+| `enum` | `Value::Enum(String)` | nominal — every disagreement counts the same | v0.1 |
+| `ordinal` | `Value::Enum(String)` | distance-weighted — near misses count less | **v0.2** |
+| `continuous` | `Value::Continuous(f64)` | interval / ICC | **v0.2** |
+
+**A Likert scale is `ordinal`, not `continuous`.** The distinction is not pedantry, it is the
+difference between a right and a wrong agreement number. A 1–5 scale scored as `enum` treats a
+4-vs-5 disagreement as exactly as bad as 1-vs-5, which understates agreement badly and makes a
+judge that is consistently one notch high look random. Scored as `continuous` it claims the gap
+between 1 and 2 equals the gap between 4 and 5, which is the assumption Likert scales are least
+able to support.
+
+**Ordinal needs no new storage.** The score is a category — the *order* is a property of the
+criterion (position in `values`), not of the verdict, so it lives in the judge config where it
+is stated once instead of on every stored row where it could drift. This is why `ordinal` can be
+deferred without being a migration: write Likert data today as `enum` with `values` already in
+scale order, and turning on the ordinal statistic later re-reads the same rows.
+
+Mechanically the v0.2 work is small and already scaffolded: α is computed from a coincidence
+matrix, and nominal / ordinal / interval differ only in the difference function δ applied to a
+pair of categories — 0-or-1 for nominal, rank distance for ordinal, squared difference for
+interval. One function, three arms.
+
+**But prefer not to need it.** `USE-CASES.md` §2 exists because arXiv:2503.23339 found that
+decomposing Likert criteria into many precise boolean ones raised expert agreement from ≈0.60 to
+≈0.80 — the gain came from granularity of the *questions*, not from the scale. None of the five
+supported cases is a holistic 1–5 judge, and that is a stance, not an omission. `ordinal` is the
+escape hatch for a scale you have already committed to, not the recommended shape for a new one.
+
+`continuous` is for genuinely real-valued measurements that no decomposition helps — kernel
+latency, trajectory error (`USE-CASES.md` §§4–5). It reports differently too: no confusion
+matrix, no categories, no percent agreement. That is the actual reason it waits for v0.2.
 
 ---
 
@@ -83,6 +165,7 @@ string.** Only the prompt renderer resolves it, and only for the dotted subset:
 | `output` | the whole output object |
 | `output.response` | a field |
 | `output.items[2]` | an array element |
+| `output.steps[*]` | **every** element — expands to one target per element (below) |
 | `reference.invoice_date` | a field of the reference |
 | anything else | **passed to the judge verbatim, unresolved** |
 
@@ -92,6 +175,24 @@ those work without a core change.
 
 **Verdicts are keyed by `(criterion_id, target)`.** One criterion may apply to many targets — the
 per-field extraction case — so neither alone is unique.
+
+### Expansion — `[*]`
+
+`[*]` is the one selector form whose target set is **not known from the judge config alone**; it
+is resolved per sample. A criterion with `target = "output.steps[*]"` against a four-step trace
+becomes four asked-for targets, `output.steps[0]` … `output.steps[3]`, and the §4 completeness
+rule applies to the expanded set: four verdicts, no more, no fewer.
+
+Only expanded targets are ever stored, so nothing downstream knows expansion happened — the
+verdict key stays `(criterion_id, target)` and stays unique.
+
+It earns its place by being general rather than agentic: one criterion per trace step, per
+extracted line item, per retrieved claim, per trajectory segment. Without it those cases can
+only be expressed by enumerating targets in each sample's own `criteria` block, which works but
+makes the dataset author write out what the data already says.
+
+Expansion is **only** defined for the dotted-path subset. `[*]` inside an unresolvable selector
+is passed through verbatim like any other unknown form, not silently ignored.
 
 ---
 

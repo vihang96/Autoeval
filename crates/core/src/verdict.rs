@@ -73,6 +73,12 @@ pub enum Value {
 
 impl Value {
     /// v0.1 implements discrete statistics only.
+    ///
+    /// **Not sufficient on its own as the v0.1 gate.** An `ordinal` criterion (a Likert scale)
+    /// stores its score as `Enum`, because the ordering belongs to the criterion rather than to
+    /// each row (`docs/CONTRACTS.md` §2) — so it passes this check while still needing
+    /// distance-weighted statistics we do not have. Scale type must be gated on the criterion's
+    /// declared `type`; this only catches values no discrete statistic can accept at all.
     pub fn is_supported_in_v0_1(&self) -> bool {
         !matches!(self, Self::Continuous(_))
     }

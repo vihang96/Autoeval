@@ -272,7 +272,7 @@ rating says nothing about agreement. Nothing in the set assumes otherwise — th
 constant-count statistics were removed rather than kept as traps.
 
 **Scale type gates which statistics are legal**, as a hard error: nominal → weighted κ refused;
-`Continuous` → refused in v0.1.
+`ordinal` and `continuous` → refused in v0.1 (`CONTRACTS.md` §2).
 
 ### 6.1 Sensitivity is a separate axis from agreement
 
@@ -384,8 +384,9 @@ maximizes whatever number it's given, so an unvalidated measurement layer yields
 wrong judge. Everything it needs lands in v0.1.
 
 **Deferred:** pairwise mode (no case needs it; required before subjective cases); judge panels
-(address self-preference bias, not variance); ordinal scales and weighted κ (nothing here is
-ordinal); multi-label classification; ICC / Spearman / Bland–Altman.
+(address self-preference bias, not variance); ordinal scales and distance-weighted agreement
+(typed, gated off — decomposing a scale into boolean criteria beats measuring it better);
+multi-label classification; ICC / Spearman / Bland–Altman.
 
 ## 10. Open questions
 
