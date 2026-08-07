@@ -69,8 +69,8 @@ when" is a failure mode worth spending one dependency to prevent.
 
 ### Testing
 
-`proptest` for the `agreement` crate, alongside the R golden fixtures. The two catch different
-things: fixtures verify *numerical agreement with a reference implementation*, properties verify
+`proptest` for the `agreement` crate, alongside the hand-derived fixtures and the evalica
+oracle. They catch different things: fixtures verify *specific values*, properties verify
 *algebraic invariants* — κ and α bounded by [−1, 1], perfect agreement yielding exactly 1,
 invariance under relabeling for nominal data, symmetry across rater order. A transcription error
 in a formula usually breaks a property before it breaks a fixture.
@@ -191,6 +191,30 @@ Actual billed usage always comes from the response, never from a local count.
 `rand` 0.9 — bootstrap CIs, and the **only** dependency the `agreement` crate takes, which is
 what keeps it independently publishable. `anyhow` 1.0 — CLI binary only; library crates use
 `thiserror`.
+
+### Evaluated and rejected: linfa, polars, evalica
+
+Asked whether the statistics and dataset layers should lean on existing crates. Checked rather
+than assumed:
+
+| Crate | Finding |
+|---|---|
+| **linfa** | Its `ConfusionMatrix` has `precision`, `recall`, `accuracy`, `f_score`, `f1_score`, `mcc`, plus ROC/AUC — and **zero agreement statistics** (grep for kappa/Krippendorff/Fleiss/Gwet in `metrics_classification.rs`: 0 hits). So it cannot supply the hard part. It could replace our confusion matrix, but everything returns **`f32`**, and we assert to 1e-12 and bootstrap on top — that is a real precision downgrade for a measurement tool. 33 transitive crates to replace ~150 lines of counting. |
+| **polars** | **175 transitive crates — the same as our entire current workspace.** It would roughly double the tree against a 1.5 MB single-binary goal. It also solves a problem we don't have: samples are nested and heterogeneous (attachments, tags, per-sample criteria, arbitrary reference objects), which is document-shaped rather than columnar, and the aggregation polars would do (`GROUP BY` tag) is already SQLite's job on data already in SQLite. Two aggregation engines over one store. |
+| **evalica** | A real Krippendorff implementation citing Krippendorff (2018) and the 2006 bootstrapping paper, with nominal/ordinal/interval/ratio distances. **Unlinkable from Rust**: `crate-type = ["cdylib"]`, no `rlib`. It is also α only — no Cohen, Fleiss or AC1. |
+
+Note the `csv` question was slightly mis-framed: `csv` is for exporting *annotations to
+spreadsheets*, not for dataset construction. Datasets are JSONL, parsed with serde.
+
+**Where polars would genuinely earn its place is ingest**, not the core model — reading eval
+data users already hold as Parquet or CSV and normalising it into samples. That is a plausible
+optional feature later, behind a flag; it is not the data model.
+
+**evalica turned into something better than a dependency.** Because it ships on PyPI, it works
+as an out-of-band oracle: `scripts/validate_agreement.py` recomputes α with evalica and checks
+it against the values pinned in our tests. All three match exactly, including the
+variable-rater-count table. That is the external validation the design originally wanted from
+R, at zero cost to the dependency tree, and it keeps `agreement`'s only dependency `rand`.
 
 ## Gaps — not in the house set
 

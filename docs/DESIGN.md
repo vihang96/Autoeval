@@ -228,8 +228,10 @@ a migration later.
 
 ## 6. Statistics
 
-A standalone `agreement` crate: pure, no I/O, no API key to build or test, validated against
-R's `irr` with golden fixtures.
+A standalone `agreement` crate: pure, no I/O, no API key to build or test. Every value is
+hand-derived with the arithmetic in the test comment, and α is additionally cross-checked
+against `evalica`, an independent Krippendorff implementation, via
+`scripts/validate_agreement.py` (`STACK.md`).
 
 **Agreement between any two sets of ratings is one function.** The human ceiling, judge
 self-agreement, and between-group comparison are that function applied to different rater

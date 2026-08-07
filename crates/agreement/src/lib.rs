@@ -328,11 +328,10 @@ mod tests {
         ])
         .unwrap();
 
+        // Cross-validated against evalica 0.4.2, an independent Krippendorff implementation
+        // citing Krippendorff (2018) and (2006). It returns 0.571428571 for this exact table.
         let alpha = point_estimate(&r, Metric::KrippendorffAlpha).unwrap();
-        assert!(
-            alpha.is_finite() && (-1.0..=1.0).contains(&alpha),
-            "{alpha}"
-        );
+        assert!((alpha - 0.571_428_571_428_571).abs() < 1e-9, "{alpha}");
 
         assert!(matches!(
             point_estimate(&r, Metric::FleissKappa),
