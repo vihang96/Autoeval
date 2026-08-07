@@ -1,0 +1,51 @@
+.DEFAULT_GOAL := help
+.PHONY: help demo check test build lint fmt fix run clean deps ci
+
+## help: list available targets
+help:
+	@grep -E '^## ' $(MAKEFILE_LIST) | sed 's/## /  make /' | column -t -s ':'
+
+## demo: run the current milestone checkpoint — see docs/CHECKPOINTS.md
+demo:
+	@cargo run -q -p autoeval-agreement --example report
+
+## check: the full gate — fmt, lint, test. Run this before committing
+check: fmt lint test
+	@echo "\033[32mall checks passed\033[0m"
+
+## test: run all tests
+test:
+	@cargo test --workspace
+
+## build: build the workspace
+build:
+	@cargo build --workspace
+
+## lint: clippy with warnings denied
+lint:
+	@cargo clippy --workspace --all-targets -- -D warnings
+
+## fmt: check formatting (does not modify)
+fmt:
+	@cargo fmt --all --check
+
+## fix: apply formatting and machine-applicable clippy fixes
+fix:
+	@cargo fmt --all
+	@cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged
+
+## run: run the CLI — make run ARGS="align --judge foo"
+run:
+	@cargo run -q -p autoeval-cli -- $(ARGS)
+
+## deps: find unused dependencies
+deps:
+	@cargo machete || echo "cargo-machete not installed: cargo install cargo-machete"
+
+## ci: what CI runs — check plus a release build
+ci: check
+	@cargo build --release --workspace
+
+## clean: remove build artifacts
+clean:
+	@cargo clean

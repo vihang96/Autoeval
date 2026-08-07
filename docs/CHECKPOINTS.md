@@ -1,0 +1,75 @@
+# Checkpoints
+
+Every task ends with something you can **run and judge** — not a test count.
+
+The split of expertise on this project is that you own the *experience* and the *product
+decisions*, and I own the statistics and the Rust. "30 tests pass" is unfalsifiable from where
+you sit: it tells you nothing about whether the thing being built is the right thing. A
+checkpoint exists to move as much as possible of the work into territory you can evaluate.
+
+**Format.** Each checkpoint answers five questions:
+
+1. **What this does** — in plain language, no jargon.
+2. **Run it** — one command.
+3. **What to look at** — the specific decisions worth your judgement.
+4. **What I can't validate for you** — where I need your call.
+5. **Not done yet** — so the gap is visible rather than implied.
+
+If a checkpoint ever leaves you unable to answer "is this right?", that's a defect in the
+checkpoint, not in you. Say so and I'll rebuild it.
+
+---
+
+## Checkpoint 1 — agreement statistics
+
+**What this does.** Given the same items rated by different people (or by the judge more than
+once), it measures how much they agree — corrected for the agreement you'd expect by luck. This
+is the foundation everything else stands on: the optimizer later tunes the judge *against* these
+numbers, so if they're wrong it confidently makes the judge worse.
+
+**Run it.**
+
+```sh
+make demo
+```
+
+**What to look at.**
+
+The output is the shape `autoeval align` will print for real. The data is hand-built — 40
+support tickets, two human annotators, one judge run three times — and small enough that you can
+check it yourself. Four things are worth your judgement:
+
+- **Is the three-number layout readable?** Judge-vs-itself, human-vs-human, judge-vs-human. The
+  claim is that one agreement number is useless without the two ceilings, because you can't tell
+  a bad judge from a genuinely ambiguous task. Does that land when you look at it?
+- **Is the diagnosis line useful or noise?** It picks one of three verdicts: fix variance, fix
+  the rubric, or stop because you're at the ceiling. On this data it says *stable but biased*,
+  which is right — the judge is consistent with itself but systematically wrong about one
+  category. Would you act on that line, or ignore it?
+- **The confusion matrix shows a real failure.** Accuracy is 0.875, which looks fine. Macro F1 is
+  0.636. The gap is that the judge **never predicts "other"** — it calls those tickets billing,
+  and since billing dominates, accuracy barely notices. This is the single most common way an
+  eval lies to you. Is the way it's surfaced clear enough?
+- **The last section shows why there's more than one statistic.** Same data, 90% of labels
+  matching, and Cohen's kappa reads −0.053 while Gwet's AC1 reads 0.890. Both are "correct". If
+  a report showed you only kappa there, you'd bin a judge that was working.
+
+**What I can't validate for you.** Whether this is the report *you* want. Specifically: is the
+diagnosis line worth keeping, should the confusion matrix be on by default or behind a flag, and
+is "ratio" the right way to express judge-vs-ceiling, or would a percentage or a plain sentence
+read better? Those are experience calls and I'd rather change them now than after `align` is
+wired up.
+
+**Not done yet.** These numbers come from hand-built data in the example file. Nothing reads a
+dataset, calls a model, or writes to a database — that's the rest of Milestone 1. Krippendorff's
+alpha and ICC are deferred to v0.2 (see `DESIGN.md` §6). The literature fixtures the plan calls
+for aren't in yet: every value is verified by hand-derivation with the arithmetic in the test
+comments, but cross-checking against the published worked examples needs the source papers,
+which I don't have offline.
+
+---
+
+## Checkpoint 2 — core types and loaders
+
+*Pending. Will let you write a dataset and a judge definition by hand and have `autoeval`
+validate and echo them back, so you can judge the file formats before anything depends on them.*
