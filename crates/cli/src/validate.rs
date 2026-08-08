@@ -127,7 +127,10 @@ fn show_judge(j: &Judge) {
     row("id", &j.id);
     row(
         "model",
-        format!("{} · {} · effort {}", j.model, j.mode, j.effort),
+        match j.effort {
+            Some(e) => format!("{} · {} · effort {e}", j.model, j.mode),
+            None => format!("{} · {} · effort chosen by the backend", j.model, j.mode),
+        },
     );
     row(
         "repeats",

@@ -1,9 +1,11 @@
 //! Core types: samples, criteria, judges, verdicts, reports.
 //! See `docs/DESIGN.md` §4 and `docs/CONTRACTS.md`.
 
+pub mod annotation;
 pub mod criteria;
 pub mod error;
 pub mod judge;
+pub mod prompt;
 pub mod report;
 pub mod sample;
 pub mod split;
@@ -24,6 +26,7 @@ pub(crate) fn hex(bytes: impl AsRef<[u8]>) -> String {
     })
 }
 
+pub use annotation::{Annotation, Annotations, Rater, Raters};
 pub use criteria::{Criterion, CriterionKind, Scale};
 pub use error::{Error, ErrorKind, Location, Result, Warning};
 pub use judge::{Aggregate, Effort, Filter, Gates, Judge, Method, Mode, Vote};

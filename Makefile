@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help demo validate check test build lint fmt fix run clean deps ci
+.PHONY: help demo validate eval check test build lint fmt fix run clean deps ci
 
 ## help: list available targets
 help:
@@ -15,6 +15,16 @@ validate:
 		--dataset examples/support/dataset.jsonl --judge examples/support/judge.toml
 	@cargo run -q -p autoeval-cli -- validate \
 		--dataset examples/agent/dataset.jsonl --judge examples/agent/judge.toml
+
+## eval: the full loop end to end, offline — run, import labels, report
+eval:
+	@rm -f autoeval.db
+	@cargo run -q -p autoeval-cli -- run examples/support/judge.toml \
+		--dataset examples/support/dataset.jsonl --provider synthetic
+	@echo
+	@cargo run -q -p autoeval-cli -- annotate import examples/support/annotations.jsonl \
+		--judge examples/support/judge.toml --raters examples/support/raters.jsonl
+	@cargo run -q -p autoeval-cli -- align --judge examples/support/judge.toml
 
 ## check: the full gate — fmt, lint, test. Run this before committing
 check: fmt lint test

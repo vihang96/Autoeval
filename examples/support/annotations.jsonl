@@ -1,0 +1,14 @@
+{"sample_id": "t-001", "rater_id": "u_ana", "criterion": "queue", "target": "output.label", "value": "billing", "rationale": "", "elapsed_ms": 9000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-001", "rater_id": "u_ben", "criterion": "queue", "target": "output.label", "value": "billing", "rationale": "", "elapsed_ms": 7000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-001", "rater_id": "u_cal", "criterion": "queue", "target": "output.label", "value": "billing", "rationale": "", "elapsed_ms": 15000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-002", "rater_id": "u_ana", "criterion": "queue", "target": "output.label", "value": "technical", "rationale": "", "elapsed_ms": 9000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-002", "rater_id": "u_ben", "criterion": "queue", "target": "output.label", "value": "technical", "rationale": "", "elapsed_ms": 7000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-003", "rater_id": "u_ana", "criterion": "queue", "target": "output.label", "value": "other", "rationale": "", "elapsed_ms": 9000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-003", "rater_id": "u_ben", "criterion": "queue", "target": "output.label", "value": "technical", "rationale": "", "elapsed_ms": 7000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-003", "rater_id": "u_cal", "criterion": "queue", "target": "output.label", "value": "technical", "rationale": "", "elapsed_ms": 15000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-004", "rater_id": "u_ana", "criterion": "queue", "target": "output.label", "value": "billing", "rationale": "", "elapsed_ms": 9000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-004", "rater_id": "u_ben", "criterion": "queue", "target": "output.label", "value": "billing", "rationale": "", "elapsed_ms": 7000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-005", "rater_id": "u_ana", "criterion": "queue", "target": "output.label", "value": "other", "rationale": "", "elapsed_ms": 9000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-005", "rater_id": "u_ben", "criterion": "queue", "target": "output.label", "value": "other", "rationale": "", "elapsed_ms": 7000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-006", "rater_id": "u_ana", "criterion": "queue", "target": "output.label", "value": "technical", "rationale": "", "elapsed_ms": 9000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}
+{"sample_id": "t-006", "rater_id": "u_ben", "criterion": "queue", "target": "output.label", "value": "technical", "rationale": "", "elapsed_ms": 7000, "labeled_at": "2026-08-07T10:00:00Z", "round": "round-1"}

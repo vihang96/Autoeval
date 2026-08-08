@@ -4,3 +4,8 @@
 *.db-wal
 .env
 .autoeval/
+
+# local run databases
+*.db
+*.db-wal
+*.db-shm

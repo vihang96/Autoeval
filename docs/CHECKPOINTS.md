@@ -146,3 +146,56 @@ The formats are cheap to change now and expensive once runs are stored against t
 **Not done yet.** Nothing calls a model, stores anything, or produces a report — `run`,
 `annotate import` and `align` are the rest of Milestone 1. The built-in prompt templates do not
 exist yet either: `validate` reports that a judge would use one, but there is nothing to use.
+
+---
+
+## Checkpoint 3 — the whole loop
+
+**What this does.** Runs a judge over a dataset, imports human labels, and reports how well the
+two agree — end to end, offline, with no API key and nothing spent.
+
+**Run it.**
+
+```sh
+make eval
+```
+
+**What to look at.** The report is the same `Report` type `make demo` renders, but every number
+now comes from stored data rather than from a fixture handed to the renderer.
+
+- **The three numbers, and their order.** 75% agreement means nothing until you know reviewers
+  only manage 83% with each other. "Judge against that ceiling" divides one by the other, which
+  is the sentence the whole tool exists to let you say.
+- **"Same answer when repeated: 50%."** Three runs of the judge on four tickets; two were
+  unstable. Self-agreement is the ceiling on the ceiling — a judge cannot agree with people
+  more reliably than it agrees with itself.
+- **The confusion matrix disagrees with the headline.** 75% looks fine; the matrix shows every
+  error is the same error, technical filed as billing. Which one you act on is the point of
+  having both.
+- **Run it twice.** The second run reports `12 served from cache` and calls nothing. That is the
+  same mechanism `--provider offline` uses, which is why this works with no key at all.
+
+**The judge here is synthetic.** It reads the ticket and picks whichever category the text
+mentions most, with a fixed fraction of repeats deliberately dissenting. Its verdicts say
+nothing about any real model — it exists so the pipeline can be run and read, and so the numbers
+are the same on every machine. `--provider anthropic` uses the real API and needs a key.
+
+**What I can't validate for you.** Whether this report answers the question you would actually
+ask of a judge. The numbers are checked — `align`'s assembly is tested against a hand-computed
+four-cell table, and the statistics against `evalica` and `irrCAC` — but whether these are the
+*right* four rows to lead with is a product call.
+
+**Three refusals worth knowing about.** Each is a place the tool declines rather than guessing:
+
+- **No overlap, no report.** If no cell was labelled by more than one person there is no human
+  ceiling, and `align` exits rather than printing a judge-versus-human number nobody can
+  interpret.
+- **Two repeats cannot vote.** With `repeats = 2` a disagreement has no majority, so the cell is
+  excluded and counted. `validate` warns about this configuration before you run it.
+- **An annotator tie excludes the cell.** Breaking it by rater order would silently privilege
+  whoever sorts first.
+
+**Not done yet.** `--by <tag>` prints a warning instead of slicing. The annotation UI does not
+exist. `variance` and the GEPA optimizer are unbuilt. The Anthropic provider is written and its
+response handling is tested against recorded payloads, but **no live call has been made** —
+there is no key in this environment, so the request shape is unverified against the real API.

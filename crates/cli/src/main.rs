@@ -2,6 +2,9 @@
 //!
 //! Command surface follows `docs/DESIGN.md` §9.
 
+mod align;
+mod annotate;
+mod run;
 mod validate;
 
 use clap::{Parser, Subcommand};
@@ -28,6 +31,23 @@ enum Command {
         judge: String,
         #[arg(long)]
         dataset: Option<String>,
+        #[arg(long, default_value = "autoeval.db")]
+        db: String,
+        /// `offline` serves entirely from the cache and never calls out.
+        #[arg(long, value_enum, default_value_t = run::Backend::Offline)]
+        provider: run::Backend,
+        #[arg(long, value_enum, default_value_t = run::CacheMode::ReadWrite)]
+        cache: run::CacheMode,
+        #[arg(long, default_value_t = 8)]
+        concurrency: usize,
+        /// 0 means every sample in the split.
+        #[arg(long, default_value_t = 0)]
+        limit: usize,
+        #[arg(long)]
+        split: Option<autoeval_core::Split>,
+        /// Override the judge's `repeats`. Recorded and reported as a deviation.
+        #[arg(long)]
+        repeats: Option<u32>,
     },
     /// Characterize judge variance. Needs no human labels.
     Variance {
@@ -36,15 +56,17 @@ enum Command {
         #[arg(long, default_value_t = 5)]
         repeats: u32,
     },
-    /// Open the annotation UI.
+    /// Import human labels, or open the annotation UI.
     Annotate {
-        #[arg(long)]
-        open: bool,
+        #[command(subcommand)]
+        action: AnnotateAction,
     },
     /// Report agreement between two sources.
     Align {
         #[arg(long)]
         judge: String,
+        #[arg(long, default_value = "autoeval.db")]
+        db: String,
         /// Slice the report by a tag key.
         #[arg(long)]
         by: Option<String>,
@@ -54,6 +76,24 @@ enum Command {
         #[command(subcommand)]
         action: RubricAction,
     },
+}
+
+#[derive(Subcommand)]
+enum AnnotateAction {
+    /// Import annotations from a JSONL file.
+    Import {
+        /// Path to annotations.jsonl.
+        path: String,
+        #[arg(long)]
+        judge: String,
+        /// Optional raters.jsonl, so groups appear in the report.
+        #[arg(long)]
+        raters: Option<String>,
+        #[arg(long, default_value = "autoeval.db")]
+        db: String,
+    },
+    /// Open the annotation UI.
+    Open,
 }
 
 #[derive(Subcommand)]
@@ -98,14 +138,56 @@ async fn run() -> anyhow::Result<()> {
     use RubricAction::{Export, Gen, Review};
     match Cli::parse().command {
         Command::Validate { dataset, judge } => validate::run(dataset, judge)?,
-        Command::Run { judge, dataset } => {
-            tracing::info!(judge, ?dataset, "run: not implemented yet")
+        Command::Run {
+            judge,
+            dataset,
+            db,
+            provider,
+            cache,
+            concurrency,
+            limit,
+            split,
+            repeats,
+        } => {
+            run::run(run::Options {
+                judge,
+                dataset,
+                db,
+                backend: provider,
+                cache,
+                concurrency,
+                limit,
+                split,
+                repeats,
+            })
+            .await?
         }
         Command::Variance { judge, repeats } => {
             tracing::info!(judge, repeats, "variance: not implemented yet")
         }
-        Command::Annotate { open } => tracing::info!(open, "annotate: not implemented yet"),
-        Command::Align { judge, by } => tracing::info!(judge, ?by, "align: not implemented yet"),
+        Command::Annotate {
+            action:
+                AnnotateAction::Import {
+                    path,
+                    judge,
+                    raters,
+                    db,
+                },
+        } => {
+            annotate::import(annotate::Options {
+                path,
+                judge,
+                raters,
+                db,
+            })
+            .await?
+        }
+        Command::Annotate {
+            action: AnnotateAction::Open,
+        } => {
+            tracing::info!("annotate open: the UI is not built yet; use `annotate import`")
+        }
+        Command::Align { judge, db, by } => align::align(align::Options { judge, db, by }).await?,
         Command::Rubric {
             action: Gen { dataset },
         } => tracing::info!(dataset, "rubric gen: not implemented yet"),

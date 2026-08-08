@@ -119,7 +119,7 @@ struct Raw {
     #[serde(default)]
     model: String,
     #[serde(default)]
-    effort: Effort,
+    effort: Option<Effort>,
     #[serde(default)]
     mode: Mode,
     #[serde(default)]
@@ -149,7 +149,7 @@ struct Raw {
 pub struct Judge {
     pub id: String,
     pub model: String,
-    pub effort: Effort,
+    pub effort: Option<Effort>,
     pub mode: Mode,
     pub filter: Filter,
     pub repeats: u32,
@@ -364,7 +364,7 @@ values = ["billing", "technical", "other"]
         assert_eq!(j.mode, Mode::Classify);
         assert_eq!(j.filter, Filter::All);
         assert_eq!(j.vote, Vote::Majority);
-        assert_eq!(j.effort, Effort::High);
+        assert_eq!(j.effort, None, "unset means the backend decides");
         assert_eq!(j.vocabulary.unit, "ticket");
         assert_eq!(j.criteria.len(), 1);
         assert!(j.warnings().is_empty(), "{:?}", j.warnings());
