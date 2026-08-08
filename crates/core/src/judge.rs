@@ -202,7 +202,7 @@ impl Judge {
             criteria: raw.criteria,
             aggregate: raw.aggregate,
             path: path.to_path_buf(),
-            identity: format!("{:x}", hasher.finalize()),
+            identity: crate::hex(hasher.finalize()),
         };
         judge.validate(&at, !raw.member.is_empty())?;
         Ok(judge)

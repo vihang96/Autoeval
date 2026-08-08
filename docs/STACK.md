@@ -90,8 +90,8 @@ design leans on hardest (`output_config.format`, `effort`, `cache_control`, Batc
 ### Database
 
 ```toml
-rusqlite        = { version = "0.37", features = ["bundled", "serde_json"] }
-deadpool-sqlite = "0.12"
+rusqlite        = { version = "0.38", features = ["bundled", "serde_json"] }
+deadpool-sqlite = "0.13"
 ```
 
 `bundled` statically links SQLite — what the single-binary goal wants. `serde_json` matters
@@ -107,7 +107,7 @@ same-week one.
 
 ```toml
 axum              = { version = "0.8", features = ["tokio"] }
-tower-http        = { version = "0.6", features = ["compression-gzip", "trace"] }
+tower-http        = { version = "0.7", features = ["compression-gzip", "trace"] }
 reqwest           = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 reqwest-middleware = { path = "vendor/reqwest-middleware/reqwest-middleware", features = ["json"] }
 reqwest-tracing    = { path = "vendor/reqwest-middleware/reqwest-tracing", features = ["opentelemetry_0_31"] }

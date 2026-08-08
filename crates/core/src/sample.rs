@@ -139,7 +139,7 @@ impl Dataset {
         Ok(Self {
             path: path.to_path_buf(),
             samples,
-            identity: format!("{:x}", hasher.finalize()),
+            identity: crate::hex(hasher.finalize()),
         })
     }
 
