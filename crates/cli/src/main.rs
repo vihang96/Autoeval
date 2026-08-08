@@ -2,6 +2,8 @@
 //!
 //! Command surface follows `docs/DESIGN.md` §9.
 
+mod validate;
+
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -13,6 +15,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Check a dataset and/or judge file, and echo back what they describe.
+    Validate {
+        #[arg(long)]
+        dataset: Option<String>,
+        #[arg(long)]
+        judge: Option<String>,
+    },
     /// Run a judge over a dataset.
     Run {
         /// Path to the judge TOML.
@@ -73,12 +82,22 @@ fn init_tracing() {
 }
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() {
+    if let Err(e) = run().await {
+        // Print only the top-level message. Loader errors already read `path:line: what went
+        // wrong`, and anyhow's "Caused by:" chain would restate the same sentence twice.
+        eprintln!("\x1b[31merror\x1b[0m {e}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> anyhow::Result<()> {
     let _ = dotenvy::dotenv();
     init_tracing();
 
     use RubricAction::{Export, Gen, Review};
     match Cli::parse().command {
+        Command::Validate { dataset, judge } => validate::run(dataset, judge)?,
         Command::Run { judge, dataset } => {
             tracing::info!(judge, ?dataset, "run: not implemented yet")
         }

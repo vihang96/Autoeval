@@ -12,7 +12,11 @@ use autoeval_agreement::{Confusion, Estimate};
 use std::fmt;
 
 /// What the things being judged are called, so the prose reads naturally in any domain.
-#[derive(Debug, Clone)]
+///
+/// Deserialized straight from a judge's `[vocabulary]` block, so the words a report uses are
+/// the words its author chose rather than a translation of them.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct Vocabulary {
     /// "ticket", "document", "response", "kernel".
     pub unit: String,

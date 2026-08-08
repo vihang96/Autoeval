@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help demo check test build lint fmt fix run clean deps ci
+.PHONY: help demo validate check test build lint fmt fix run clean deps ci
 
 ## help: list available targets
 help:
@@ -8,6 +8,13 @@ help:
 ## demo: run the current milestone checkpoint — see docs/CHECKPOINTS.md
 demo:
 	@cargo run -q -p autoeval-core --example report
+
+## validate: check the bundled example datasets and judges
+validate:
+	@cargo run -q -p autoeval-cli -- validate \
+		--dataset examples/support/dataset.jsonl --judge examples/support/judge.toml
+	@cargo run -q -p autoeval-cli -- validate \
+		--dataset examples/agent/dataset.jsonl --judge examples/agent/judge.toml
 
 ## check: the full gate — fmt, lint, test. Run this before committing
 check: fmt lint test

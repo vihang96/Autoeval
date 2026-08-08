@@ -1,0 +1,6 @@
+{"id":"t-001","input":{"subject":"Charged twice for March","body":"My card shows two charges of $49 on the same day."},"output":{"label":"billing"},"reference":{"label":"billing"},"tags":{"channel":"email","priority":"high"}}
+{"id":"t-002","input":{"subject":"App crashes on launch","body":"Since the update it closes immediately on my Pixel."},"output":{"label":"technical"},"reference":{"label":"technical"},"tags":{"channel":"chat","priority":"high"}}
+{"id":"t-003","input":{"subject":"How do I change my display name?","body":"Cannot find it in settings."},"output":{"label":"technical"},"reference":{"label":"other"},"tags":{"channel":"email","priority":"low"}}
+{"id":"t-004","input":{"subject":"Cancel my plan","body":"Please cancel before the next renewal date."},"output":{"label":"billing"},"reference":{"label":"billing"},"tags":{"channel":"email","priority":"low"}}
+{"id":"t-005","input":{"subject":"Partnership enquiry","body":"We would like to discuss reselling in the EU."},"output":{"label":"other"},"reference":{"label":"other"},"tags":{"channel":"email","priority":"low"},"split":"train"}
+{"id":"t-006","input":{"subject":"Export is empty","body":"CSV export downloads a 0-byte file every time."},"output":{"label":"technical"},"reference":{"label":"technical"},"tags":{"channel":"chat","priority":"high"},"split":"train"}

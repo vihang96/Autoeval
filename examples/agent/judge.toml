@@ -1,0 +1,35 @@
+# Agentic tool use. Nothing here is a core feature for traces — an agent trace is
+# just an `output` that happens to contain a list of steps (docs/CONTRACTS.md §1).
+#
+# Two shapes in one judge:
+#   `step_choice` uses `[*]`, so it produces one verdict per step and a different
+#                 count per sample — the ragged shape Krippendorff's alpha handles.
+#   `resolution`  judges the trajectory as a whole.
+#
+# Note what is deliberately absent: whether each tool *call succeeded* needs no
+# judge at all. That is `source = program`, scored by a script for free.
+
+id      = "agent-review"
+model   = "claude-opus-5"
+mode    = "checklist"
+effort  = "high"
+
+repeats = 3
+vote    = "majority"
+
+[vocabulary]
+unit    = "task"
+rater   = "annotator"
+verdict = "judgement"
+
+[[criteria]]
+id     = "step_choice"
+text   = "Given everything known at this point in the trace, was this the right tool to call?"
+target = "output.steps[*]"
+type   = "bool"
+
+[[criteria]]
+id     = "resolution"
+text   = "Does the final answer either resolve the request or correctly explain why it cannot?"
+target = "output.answer"
+type   = "bool"

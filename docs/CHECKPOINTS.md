@@ -98,5 +98,51 @@ and Bland–Altman remain v0.2 (`DESIGN.md` §6).
 
 ## Checkpoint 2 — core types and loaders
 
-*Pending. Will let you write a dataset and a judge definition by hand and have `autoeval`
-validate and echo them back, so you can judge the file formats before anything depends on them.*
+**What this does.** Turns the contracts into code. You write a dataset and a judge by hand;
+`autoeval` reads them, refuses the ones that are wrong, and **echoes back what it thinks you
+described** — how many units, what the criteria resolve to on your actual samples, and what a
+run would cost. No model is called and nothing is spent.
+
+The echo is the point. A file that parses but describes the *wrong evaluation* is the expensive
+mistake, and it stays invisible until something prints it back at you.
+
+**Run it.**
+
+```sh
+make validate
+```
+
+**What to look at.** Two bundled examples, deliberately unalike, through the same loader.
+
+1. **`examples/support/`** — classification. 6 tickets, one label each, three tags, a train/test
+   split.
+2. **`examples/agent/`** — an agent with tool calls. This one exists to test the contract, not
+   to look good: it uses `$ref` to keep a trace out of the JSONL, and `output.steps[*]` to score
+   every step of a trajectory whose length differs per task.
+
+- **Does the echo tell you what you meant?** For the agent example: `step_choice 5 targets`
+  across three tasks, because they have 1, 4 and 0 steps. `24 verdicts` from `9 judge calls`.
+  If those numbers surprise you, the config is wrong and this is where you find out.
+- **Read the last line of the agent run.** Task `a-003` has an empty trace, so `step_choice`
+  scores nothing on it. That is legal and probably fine — but silence about it would not be.
+- **Are the errors usable?** Try breaking a file: duplicate an `id`, misspell `tags` as `tag`,
+  point a `$ref` outside the directory. Each fails with `file:line`, what is wrong, and what to
+  do instead — never a serde trace. Errors exit 1; notes exit 0.
+- **Are the words right?** `unit`, `rater` and `verdict` come from the judge's `[vocabulary]`,
+  which is why one example counts "tickets" and the other "tasks".
+
+**Three decisions worth your judgement.**
+
+- **Unknown fields are errors.** `tag` instead of `tags` fails rather than being ignored. Right
+  for hand-written files; it does mean a future field breaks old configs.
+- **`repeats` lives on the judge, not the run** (`CONTRACTS.md` §7). `repeats = 2` with
+  `vote = "majority"` loads but warns, because two runs cannot produce a majority.
+- **`prompt` is optional.** Absent means a built-in template, so getting started needs one file
+  rather than two. The built-in is also what the optimizer starts from.
+
+**What I can't validate for you.** Whether these are the files you would actually want to write.
+The formats are cheap to change now and expensive once runs are stored against them.
+
+**Not done yet.** Nothing calls a model, stores anything, or produces a report — `run`,
+`annotate import` and `align` are the rest of Milestone 1. The built-in prompt templates do not
+exist yet either: `validate` reports that a judge would use one, but there is nothing to use.

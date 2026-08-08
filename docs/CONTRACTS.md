@@ -341,10 +341,15 @@ vote    = "majority"                   # majority | unanimous | any — collapse
 prompt  = "prompts/triage.md"          # template; {{input}}, {{output}}, {{criteria}}
 
 [vocabulary]                           # what the report calls things
-unit = "ticket"; rater = "reviewer"; verdict = "category"
+unit    = "ticket"
+rater   = "reviewer"
+verdict = "category"
 
 [[criteria]]                           # the pool; omitted when filter = "sample"
-id = "category"; target = "output.label"; type = "enum"
+id     = "queue"
+text   = "Which queue should this ticket be routed to?"
+target = "output.label"
+type   = "enum"
 values = ["billing", "technical", "other"]
 
 [aggregate]                            # how criteria collapse to a score
@@ -362,9 +367,16 @@ id   = "triage-panel"
 mode = "checklist"
 
 [[member]]
-id = "opus";   model = "claude-opus-5";  effort = "high";   weight = 1.0
+id     = "opus"
+model  = "claude-opus-5"
+effort = "high"
+weight = 1.0
+
 [[member]]
-id = "gemini"; provider = "gemini";      model = "...";     weight = 1.0
+id       = "gemini"
+provider = "gemini"
+model    = "..."
+weight   = 1.0
 
 [panel]
 aggregate = "majority"                 # majority | unanimous | any | weighted

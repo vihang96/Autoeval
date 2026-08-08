@@ -1,0 +1,3 @@
+{"id":"a-001","input":{"request":"What is my current plan and when does it renew?"},"output":{"steps":[{"tool":"get_account","args":{},"result":{"ok":true,"plan":"team","renews":"2026-09-01"}}],"answer":"You are on the Team plan, renewing on 1 September 2026."},"tags":{"difficulty":"easy","tools_needed":"1"}}
+{"id":"a-002","input":{"request":"Refund order 88213, it arrived damaged."},"output":{"$ref":"traces/a-002.json"},"tags":{"difficulty":"hard","tools_needed":"2"}}
+{"id":"a-003","input":{"request":"Nothing to do here, just saying hello."},"output":{"steps":[],"answer":"Hello. Let me know if you need anything."},"tags":{"difficulty":"easy","tools_needed":"0"}}

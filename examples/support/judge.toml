@@ -1,0 +1,22 @@
+# Classification — the cheapest case to debug the pipeline on: nominal, high-N,
+# no rubric filter, no vision. See docs/USE-CASES.md §3.
+
+id      = "triage"
+model   = "claude-opus-5"
+mode    = "classify"
+effort  = "medium"
+
+repeats = 3            # >1 is what makes self-agreement measurable. Judge-level: with `vote`
+vote    = "majority"   # it decides what one verdict *is* (docs/CONTRACTS.md §7).
+
+[vocabulary]
+unit    = "ticket"
+rater   = "reviewer"
+verdict = "category"
+
+[[criteria]]
+id     = "queue"
+text   = "Which queue should this ticket be routed to?"
+target = "output.label"
+type   = "enum"
+values = ["billing", "technical", "other"]
