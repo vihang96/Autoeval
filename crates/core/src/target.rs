@@ -75,24 +75,25 @@ fn parse(selector: &str) -> Option<Path> {
     let mut segs = Vec::new();
 
     while !rest.is_empty() {
-        if let Some(tail) = rest.strip_prefix('.') {
+        let seg = if let Some(tail) = rest.strip_prefix('.') {
             let end = tail.find(['.', '[']).unwrap_or(tail.len());
             if end == 0 {
                 return None; // `output..x` or a trailing dot
             }
-            segs.push(Seg::Field(tail[..end].to_string()));
             rest = &tail[end..];
-        } else if let Some(tail) = rest.strip_prefix('[') {
+            Seg::Field(tail[..end].to_string())
+        } else {
+            // Anything that is neither `.field` nor `[..]` leaves the dotted subset.
+            let tail = rest.strip_prefix('[')?;
             let close = tail.find(']')?;
             let inner = &tail[..close];
-            segs.push(match inner {
+            rest = &tail[close + 1..];
+            match inner {
                 "*" => Seg::All,
                 n => Seg::Index(n.parse().ok()?),
-            });
-            rest = &tail[close + 1..];
-        } else {
-            return None;
-        }
+            }
+        };
+        segs.push(seg);
     }
     Some(Path { root, segs })
 }
