@@ -11,16 +11,16 @@ would bloat `cargo install autoeval` for someone running it locally**.
 ### Runtime and core
 
 ```toml
-tokio        = { version = "1.48", features = ["fs", "rt-multi-thread", "macros", "io-util", "signal", "test-util"] }
+tokio        = { version = "1.53", features = ["fs", "rt-multi-thread", "macros", "io-util", "signal", "test-util"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tokio-util   = "0.7"          # CancellationToken — abort an in-flight run on Ctrl-C
 futures      = "0.3"          # buffer_unordered: bounded concurrency over provider calls
 async-trait  = "0.1"          # the Provider trait needs dyn-compatible async methods
 thiserror    = "2.0"          # library crates
 dotenvy      = "0.15"         # API keys
-directories  = "5"            # config and cache paths
-nanoid       = "0.4"          # run ids, annotator tokens — short and URL-safe for annotation links
-strum        = { version = "0.27", features = ["derive"] }
+directories  = "6"            # config and cache paths
+nanoid       = "0.5"          # run ids, annotator tokens — short and URL-safe for annotation links
+strum        = { version = "0.28", features = ["derive"] }
 ```
 
 `futures::buffer_unordered` is how a run fans out across samples under a concurrency cap;
@@ -32,10 +32,11 @@ matters when a run is mid-sweep and holding a half-written transaction.
 ```toml
 serde      = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-toml       = "0.8"    # judge specs
-schemars   = "1.1"    # JSON Schema derived from Rust types
-base64     = "0.22"   # image attachments
-csv        = "1.3"    # annotation export to spreadsheets
+toml       = "1.1"    # judge specs
+schemars   = "1.2"    # JSON Schema derived from Rust types
+base64     = "0.23"   # image attachments
+csv        = "1.4"    # annotation export to spreadsheets
+sha2       = "0.11"   # dataset and judge identity
 ```
 
 **`schemars` is the important one.** Structured outputs need a JSON Schema for
@@ -69,8 +70,8 @@ when" is a failure mode worth spending one dependency to prevent.
 
 ### Testing
 
-`proptest` for the `agreement` crate, alongside the R golden fixtures. The two catch different
-things: fixtures verify *numerical agreement with a reference implementation*, properties verify
+`proptest` for the `agreement` crate, alongside hand-derived fixtures and the external oracles
+(`evalica` for α, `irrCAC` for AC1 and Cohen — `scripts/validate_agreement.py`). They catch different things: fixtures verify *specific values*, properties verify
 *algebraic invariants* — κ and α bounded by [−1, 1], perfect agreement yielding exactly 1,
 invariance under relabeling for nominal data, symmetry across rater order. A transcription error
 in a formula usually breaks a property before it breaks a fixture.
@@ -90,8 +91,8 @@ design leans on hardest (`output_config.format`, `effort`, `cache_control`, Batc
 ### Database
 
 ```toml
-rusqlite        = { version = "0.37", features = ["bundled", "serde_json"] }
-deadpool-sqlite = "0.12"
+rusqlite        = { version = "0.38", features = ["bundled", "serde_json"] }
+deadpool-sqlite = "0.13"
 ```
 
 `bundled` statically links SQLite — what the single-binary goal wants. `serde_json` matters
@@ -99,15 +100,16 @@ more than it looks: `tags`, criteria, and enum verdict values all round-trip as 
 
 `deadpool-sqlite` over `r2d2_sqlite` because `axum` is async. Pick one pool, not both.
 
-⚠️ Verify `rusqlite` 0.37 ↔ `deadpool-sqlite` 0.12 compatibility at scaffold time — the pool
-crates track `rusqlite` versions closely and a mismatch is a same-day discovery, not a
-same-week one.
+**`rusqlite` is pinned to 0.38 by the pool, not by us.** `deadpool-sqlite` 0.13 — the latest —
+requires `rusqlite ^0.38`, so although 0.40 exists we cannot take it: two versions of a crate
+that links a native SQLite is not a duplicate you want. Re-check this pairing before bumping
+either, and confirm with `cargo tree -d` that only pure-Rust duplicates remain.
 
 ### HTTP
 
 ```toml
 axum              = { version = "0.8", features = ["tokio"] }
-tower-http        = { version = "0.6", features = ["compression-gzip", "trace"] }
+tower-http        = { version = "0.7", features = ["compression-gzip", "trace"] }
 reqwest           = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
 reqwest-middleware = { path = "vendor/reqwest-middleware/reqwest-middleware", features = ["json"] }
 reqwest-tracing    = { path = "vendor/reqwest-middleware/reqwest-tracing", features = ["opentelemetry_0_31"] }
@@ -191,6 +193,31 @@ Actual billed usage always comes from the response, never from a local count.
 `rand` 0.9 — bootstrap CIs, and the **only** dependency the `agreement` crate takes, which is
 what keeps it independently publishable. `anyhow` 1.0 — CLI binary only; library crates use
 `thiserror`.
+
+### Evaluated and rejected: linfa, polars, evalica
+
+Asked whether the statistics and dataset layers should lean on existing crates. Checked rather
+than assumed:
+
+| Crate | Finding |
+|---|---|
+| **linfa** | Its `ConfusionMatrix` has `precision`, `recall`, `accuracy`, `f_score`, `f1_score`, `mcc`, plus ROC/AUC — and **zero agreement statistics** (grep for kappa/Krippendorff/Fleiss/Gwet in `metrics_classification.rs`: 0 hits). So it cannot supply the hard part. It could replace our confusion matrix, but everything returns **`f32`**, and we assert to 1e-12 and bootstrap on top — that is a real precision downgrade for a measurement tool. 33 transitive crates to replace ~150 lines of counting. |
+| **polars** | **175 transitive crates — the same as our entire current workspace.** It would roughly double the tree against a 1.5 MB single-binary goal. It also solves a problem we don't have: samples are nested and heterogeneous (attachments, tags, per-sample criteria, arbitrary reference objects), which is document-shaped rather than columnar, and the aggregation polars would do (`GROUP BY` tag) is already SQLite's job on data already in SQLite. Two aggregation engines over one store. |
+| **evalica** | A real Krippendorff implementation citing Krippendorff (2018) and the 2006 bootstrapping paper. **Unlinkable from Rust**: `crate-type = ["cdylib"]`, no `rlib`. α only. |
+| **irrCAC** (Python) | Gwet's own coefficient family — AC1, Conger's κ, Fleiss, Krippendorff. Python-only, so same story as evalica: an oracle, not a dependency. |
+
+Note the `csv` question was slightly mis-framed: `csv` is for exporting *annotations to
+spreadsheets*, not for dataset construction. Datasets are JSONL, parsed with serde.
+
+**Where polars would genuinely earn its place is ingest**, not the core model — reading eval
+data users already hold as Parquet or CSV and normalising it into samples. That is a plausible
+optional feature later, behind a flag; it is not the data model.
+
+**evalica turned into something better than a dependency.** Because it ships on PyPI, it works
+as an out-of-band oracle: `scripts/validate_agreement.py` recomputes α with evalica and checks
+it against the values pinned in our tests. All three match exactly, including the
+variable-rater-count table. That is the external validation the design originally wanted from
+R, at zero cost to the dependency tree, and it keeps `agreement`'s only dependency `rand`.
 
 ## Gaps — not in the house set
 

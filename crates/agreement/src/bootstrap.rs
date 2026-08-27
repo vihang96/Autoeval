@@ -27,18 +27,11 @@ pub struct Ci {
 /// Resamples where the statistic is undefined (all one category, too few items) are skipped
 /// rather than counted as zero — treating "undefined" as 0.0 would drag the interval down and
 /// silently understate agreement.
-pub fn interval<F>(ratings: &Ratings, stat: F) -> Ci
-where
-    F: Fn(&Ratings) -> Option<f64>,
-{
+pub fn interval(ratings: &Ratings, stat: impl Fn(&Ratings) -> Option<f64>) -> Ci {
     let mut rng = StdRng::seed_from_u64(SEED);
-    let mut values: Vec<f64> = Vec::with_capacity(DEFAULT_RESAMPLES);
-
-    for _ in 0..DEFAULT_RESAMPLES {
-        if let Some(v) = stat(&ratings.resample(&mut rng)) {
-            values.push(v);
-        }
-    }
+    let mut values: Vec<f64> = (0..DEFAULT_RESAMPLES)
+        .filter_map(|_| stat(&ratings.resample(&mut rng)))
+        .collect();
 
     if values.is_empty() {
         let point = stat(ratings).unwrap_or(f64::NAN);
@@ -50,7 +43,7 @@ where
         };
     }
 
-    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    values.sort_by(f64::total_cmp);
     let tail = (1.0 - DEFAULT_LEVEL) / 2.0;
 
     Ci {

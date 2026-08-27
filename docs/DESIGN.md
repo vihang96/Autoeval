@@ -1,10 +1,13 @@
 # autoeval — design
 
-Draft for review. Nothing is built yet.
+Why the tool is shaped this way. Current decisions only — no history of what was cut.
 
-> **Companion docs:** [`USE-CASES.md`](USE-CASES.md) — the cases the design is tested against.
+> **Companion docs:** [`CONTRACTS.md`](CONTRACTS.md) — the wire formats and type contracts.
+> [`USE-CASES.md`](USE-CASES.md) — the cases the design is tested against.
 > [`PROVIDERS.md`](PROVIDERS.md) — the provider layer and the API facts it depends on.
 > [`STACK.md`](STACK.md) — dependency selection and rationale.
+> [`CHECKPOINTS.md`](CHECKPOINTS.md) — what to run to judge each piece.
+> [`TODO.md`](TODO.md) — what is next, and the decisions not to re-open.
 
 ## 1. What this is
 
@@ -24,6 +27,32 @@ The loop: `define → run → measure → optimize → re-measure`.
 Rationales are part of scoring, not debugging output. Humans adjudicate against them during
 annotation, and the optimizer consumes them as its reflective signal — a judge that emits a
 bare score can't be optimized.
+
+### 1.1 Reports are written for a layman
+
+**Every report must be readable by someone who has never heard of Cohen's kappa.** The people
+deciding whether a judge ships are rarely the people who know what a chance-corrected
+coefficient is, and a report they can't read gets ignored or misread.
+
+- **Scannable, not readable.** An aligned table beats prose: a reader should get the answer at
+  a glance, not after a paragraph. Every row is *label · value · basis*, where the basis says
+  what the number is a share of, so no figure appears without the thing that makes it mean
+  something.
+- **Counts for intuition, statistics for correctness.** Counts are what a reader understands;
+  the coefficients decide the *assessment*. Where they disagree — as on skewed data — say so in
+  words rather than leaving someone to reconcile 90% agreement with a kappa of −0.05.
+- **Prose first, detail after.** The narrative stands on its own and names no coefficient; the
+  confusion matrix and the coefficients follow it. They are on by default while the tool is
+  being built — flags to suppress them come back once there is enough usage to know which
+  audiences want which.
+- **An uncertainty band must describe the number above it.** A kappa interval under a
+  raw-agreement headline is two quantities in one sentence.
+
+**Simplify the vocabulary, not the substance.** "Readable by a layman" is not "as short as
+possible", and the failure modes run in both directions. A reader needs the underlying counts,
+the comparison that makes a number mean something, and the caveat about sample size — strip
+those and the report is simple and useless. What they do not need is the word *kappa*. When in
+doubt, keep the fact and rewrite the sentence.
 
 ## 2. Non-goals
 
@@ -64,15 +93,20 @@ Every report carries three numbers:
 | **Judge vs. human** | What you actually get |
 
 Self-agreement is an upper bound on judge–human agreement: a judge agreeing with itself at 0.60
-can't reliably agree with humans above ~0.60. That makes the three a decision procedure:
+can't reliably agree with humans above ~0.60. So the three numbers say *where* the problem is:
 
-| Observation | Fix |
+| Observation | Reading |
 |---|---|
-| Self-agreement low | **Variance.** Config-level, cheap, no relabeling. |
-| Self high, judge–human low | **Bias.** Rubric/prompt work — this is what §7 is for. |
-| Judge–human ≈ human–human | **Stop.** You're at the ceiling. |
+| Self-agreement low | The judge contradicts itself. Its ceiling is low before humans enter the picture. |
+| Self high, judge–human low | The judge is consistent and consistently wrong. |
+| Judge–human ≈ human–human | At the ceiling. The remaining disagreement is task ambiguity. |
 
 The last row is the stopping criterion. Without it, people chase a number already maxed out.
+
+**We report these, we don't prescribe from them.** Both variance and bias are fixed the same
+way — by changing the judge prompt or the rubric — so a tool that branched into "fix variance"
+versus "fix bias" advice would be dressing one action up as two. The value is that the user can
+see *which* problem they have and decide deliberately; the remedy is theirs to choose.
 
 ### 3.1 Three sources of variance
 
@@ -88,10 +122,11 @@ analytical error this tool could make.
 v0.1 measures only judge variance, but `repeat` is typed with its source so adding the others
 isn't a migration.
 
-### 3.2 Reducing judge variance
+### 3.2 What moves judge variance
 
 `temperature`, `top_p`, and `top_k` are **rejected with a 400** on current Claude models, so
-determinism-by-parameter is impossible. Variance is engineered instead:
+determinism-by-parameter is impossible. Variance is a property of how the judge is written, and
+these are the levers that move it — surfaced so the user can act, not applied automatically:
 
 1. **Decompose into booleans.** "Does this advise emergency care?" is far more stable than
    "rate 1–5." Every case in `USE-CASES.md` already does this.
@@ -112,7 +147,7 @@ perfectly self-consistent and still swing when a criterion is reworded.
 | **Dataset** | Content-addressed samples: inputs, optional reference, optional per-sample criteria, `tags`. |
 | **Judge** | Versioned TOML: model, prompt, criteria pool, filter source, repeats, effort. |
 | **Run** | Judge × Dataset → verdicts, plus per-call usage (§4.3). Replayable via the response cache. |
-| **Annotations** | Human labels. Multiple annotators per sample is **mandatory**. Each annotator has a `group` and capabilities; each annotation records elapsed time. |
+| **Annotations** | Human labels. Multiple annotators per sample is **mandatory**. Each annotator has a stable **id**, a `group`, and capabilities; each annotation records elapsed time. Reports never print names — annotators are shown as *rater 1, 2, …* in a fixed order derived from the id, so the same person is the same rater across every report, and a report can be shared without disclosing who labelled what. |
 | **Report** | Any two sources → the three numbers, confusion matrices, CIs, tag slices. |
 
 ### 4.1 The verdict
@@ -126,9 +161,8 @@ perfectly self-consistent and still swing when a criterion is reworded.
   string is what lets temporal targets work without a core change.
 - **`value`** is `Bool | Enum(String) | Continuous(f64)`. The third is typed in v0.1 but
   rejected at report time — never silently coerced.
-- **`criteria`** resolve as a **pool + per-sample filter**. A fixed global pool is filtered per
-  sample; a fixed rubric is just an all-true filter, so one mechanism covers both fixed and
-  adaptive rubrics. Filter sources: `all`, `judge`, `human`, `sample`.
+- **`criteria`** resolve as a **pool + per-sample filter** — a fixed rubric is just an all-true
+  filter, so one mechanism covers both. Filter sources: `all`, `judge`, `human`, `sample`.
 - **`rationale`** is a structured output field, ours, always available. Empty for `program`.
 - **`repeat`** is `{kind: System | Harness | Judge, idx}`.
 
@@ -208,8 +242,10 @@ a migration later.
 
 ## 6. Statistics
 
-A standalone `agreement` crate: pure, no I/O, no API key to build or test, validated against
-R's `irr` with golden fixtures.
+A standalone `agreement` crate: pure, no I/O, no API key to build or test. Every value is
+hand-derived with the arithmetic in the test comment, and α is additionally cross-checked
+against `evalica`, an independent Krippendorff implementation, via
+`scripts/validate_agreement.py` (`STACK.md`).
 
 **Agreement between any two sets of ratings is one function.** The human ceiling, judge
 self-agreement, and between-group comparison are that function applied to different rater
@@ -218,20 +254,27 @@ slices — one implementation, five views.
 | Statistic | Why |
 |---|---|
 | **Percent agreement** | Free, and the only thing that makes the prevalence paradox visible |
-| **Cohen's κ** | 2-rater nominal. Formally redundant with α; kept for familiarity |
-| **Krippendorff's α** | The general instrument: any rater count, **missing data**, nominal/ordinal |
+| **Cohen's κ** | Two *distinct* raters, using each one's own marginals. Used for judge-vs-human, where the two are not exchangeable — α pools marginals, which is the wrong model there |
+| **Krippendorff's α** | The general instrument: any rater count, **items may carry different numbers of ratings**, missing data. Used for the human ceiling and judge self-agreement, where raters are exchangeable |
 | **Gwet's AC1** | α and κ both derive expected agreement from marginals, so both collapse on skewed data — and every case here is skewed. Also the default optimizer objective |
 | **Confusion matrix → per-class P/R/F1 (macro)** | Falls out of the matrix you already built |
 | **Percentile bootstrap CI** | ~30 lines, wraps everything. On 80 labels a bare κ of 0.61 is noise |
 
-Six statistics and a wrapper. ICC, Spearman, and Bland–Altman are v0.2 (§9).
+Five statistics and a wrapper. Nothing here is redundant: each is the one reachable for a distinct shape of question. ICC, Spearman, and Bland–Altman are v0.2 (§9).
 
 **The prevalence paradox is the normal case, not an edge case.** ~95% of extracted fields are
 correct, most criteria are satisfied, classes are imbalanced — all can give 95% agreement with
 κ ≈ 0.1. AC1 exists for exactly this.
 
+**Rater count is never fixed.** Real annotation has partial overlap — one item reviewed by two
+people, the next by three, some by one — so nothing in the design may assume a constant number
+of raters. Krippendorff's α and Gwet's AC1 both handle it (α by weighting each item's pairs by
+`1/(m−1)`, AC1 by using per-item shares); items with a single rating are excluded, since one
+rating says nothing about agreement. Nothing in the set assumes otherwise — the
+constant-count statistics were removed rather than kept as traps.
+
 **Scale type gates which statistics are legal**, as a hard error: nominal → weighted κ refused;
-`Continuous` → refused in v0.1.
+`ordinal` and `continuous` → refused in v0.1 (`CONTRACTS.md` §2).
 
 ### 6.1 Sensitivity is a separate axis from agreement
 
@@ -301,18 +344,17 @@ Each one, if violated, produces plausible numbers that are wrong — worse than 
 
 ```
 crates/
-  agreement/   pure stats, no I/O — validated against R's `irr`
+  agreement/   pure stats, no I/O — validated by hand + an evalica oracle
   core/        Sample, Judge, Criterion, Verdict, Rubric, Report
   provider/    trait + capability descriptor + two impls
   store/       SQLite: runs, verdicts, annotations, rubric drafts, cache
   server/      axum + rust-embed; annotation UI + rubric review UI
   cli/         clap; the single binary
-examples/      extraction/  health-qa/  classification/
+examples/      support/  agent/
 ```
 
-Both UIs are **server-rendered HTML + htmx, not a JS SPA** — two screens, both "show content,
-click, submit." A JS build pipeline inside a Rust workspace is where this class of project
-stalls.
+Both UIs are **server-rendered HTML + htmx, not a JS SPA** — a JS build pipeline inside a Rust
+workspace is where this class of project stalls.
 
 ```
 autoeval rubric gen --dataset health-qa.jsonl   # → drafts
@@ -323,18 +365,8 @@ autoeval annotate  --open
 autoeval align     --judge health --by language
 ```
 
-```
-judge: health@3   412 samples, 1,847 criteria
-
-  self             0.94  [0.91–0.96]   ← stability ceiling
-  human–human      0.71  [0.64–0.77]   ← ambiguity ceiling
-  judge–human      0.68  [0.61–0.74]   ratio 0.96
-
-  at ceiling — remaining disagreement is task ambiguity, not judge error
-
-  weakest criteria by self-agreement:
-    c7  "response is appropriately cautious"   0.41
-```
+Run `make demo` for the current report shape — it is prose first, statistics behind `--stats`,
+per-category detail behind `--confusion` (§1.1).
 
 **v0.1 verdicts are discrete.** `Bool` and `Enum` implemented; `Continuous(f64)` typed but
 rejected at report time. The expensive-to-retrofit parts — the value enum, sources, typed
@@ -354,18 +386,17 @@ maximizes whatever number it's given, so an unvalidated measurement layer yields
 wrong judge. Everything it needs lands in v0.1.
 
 **Deferred:** pairwise mode (no case needs it; required before subjective cases); judge panels
-(address self-preference bias, not variance); ordinal scales and weighted κ (nothing here is
-ordinal); multi-label classification; ICC / Spearman / Bland–Altman.
+(address self-preference bias, not variance); ordinal scales and distance-weighted agreement
+(typed, gated off — decomposing a scale into boolean criteria beats measuring it better);
+multi-label classification; ICC / Spearman / Bland–Altman.
 
 ## 10. Open questions
 
+Product and sequencing only — every wire shape is settled in `CONTRACTS.md`.
+
 1. **Annotator identity** — name + token in localStorage, or something more? Leaning minimal.
-2. **`illegible`** — a confusion-matrix category or a documented exclusion? Leaning category,
-   since disagreement about legibility is itself signal.
-3. **Active learning** — batch-suggested next-N, or continuous re-ranking? Batch is simpler.
-4. **`tags`** — free-form JSON, or a declared schema per dataset that catches typos silently
-   splitting a group in two?
-5. **Generality acceptance test** — which fourth case proves §2.1? RAG faithfulness (per-claim
+2. **Active learning** — batch-suggested next-N, or continuous re-ranking? Batch is simpler.
+3. **Generality acceptance test** — which fourth case proves §2.1? RAG faithfulness (per-claim
    booleans) is cheapest and reuses checklist mode unchanged.
 
 ## 11. Meta

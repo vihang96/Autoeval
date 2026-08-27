@@ -4,6 +4,7 @@
 //! sample can't be `{input, output}`, and a target can't be a field name; retrofitting any of
 //! the three would break every stored run.
 
+use crate::criteria::Scale;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use strum::{Display, EnumString};
@@ -72,9 +73,79 @@ pub enum Value {
 }
 
 impl Value {
+    /// Read a bare JSON value against a declared scale.
+    ///
+    /// Bare because that is what both a judge and a human write: `true`, `"correct"`, `3.5` —
+    /// not `{"type": "bool", "value": true}`. The tagged form is how we *store* it.
+    ///
+    /// **Type mismatches are errors, never coercions** (`CONTRACTS.md` §4). `"yes"` for a bool
+    /// is a judge that did not follow its schema, and quietly reading it as `true` would put a
+    /// guess into the agreement numbers.
+    pub fn from_json(json: &serde_json::Value, scale: Scale) -> Result<Self, String> {
+        use serde_json::Value as J;
+        match (scale, json) {
+            (Scale::Bool, J::Bool(b)) => Ok(Self::Bool(*b)),
+            (Scale::Enum | Scale::Ordinal, J::String(s)) => Ok(Self::Enum(s.clone())),
+            (Scale::Continuous, J::Number(n)) => n
+                .as_f64()
+                .map(Self::Continuous)
+                .ok_or_else(|| format!("{n} is not representable as a number")),
+            _ => Err(format!(
+                "expected {}, found {}",
+                match scale {
+                    Scale::Bool => "true or false",
+                    Scale::Enum | Scale::Ordinal => "one of the declared values, as a string",
+                    Scale::Continuous => "a number",
+                },
+                describe(json)
+            )),
+        }
+    }
+
+    /// Reject a category outside the criterion's closed set. Separate from [`Self::from_json`]
+    /// because a well-typed answer can still be an invented category.
+    pub fn check_in(&self, allowed: &[String]) -> Result<(), String> {
+        match self {
+            Self::Enum(s) if !allowed.is_empty() && !allowed.iter().any(|a| a == s) => {
+                Err(format!(
+                    "`{s}` is not one of the declared values ({})",
+                    allowed.join(", ")
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The category an agreement statistic sees. `None` for continuous, which has no category.
+    pub fn category(&self) -> Option<String> {
+        match self {
+            Self::Bool(b) => Some(b.to_string()),
+            Self::Enum(s) => Some(s.clone()),
+            Self::Continuous(_) => None,
+        }
+    }
+
     /// v0.1 implements discrete statistics only.
+    ///
+    /// **Not sufficient on its own as the v0.1 gate.** An `ordinal` criterion (a Likert scale)
+    /// stores its score as `Enum`, because the ordering belongs to the criterion rather than to
+    /// each row (`docs/CONTRACTS.md` §2) — so it passes this check while still needing
+    /// distance-weighted statistics we do not have. Scale type must be gated on the criterion's
+    /// declared `type`; this only catches values no discrete statistic can accept at all.
     pub fn is_supported_in_v0_1(&self) -> bool {
         !matches!(self, Self::Continuous(_))
+    }
+}
+
+fn describe(j: &serde_json::Value) -> String {
+    use serde_json::Value as J;
+    match j {
+        J::Null => "null".into(),
+        J::Bool(b) => format!("the boolean {b}"),
+        J::Number(n) => format!("the number {n}"),
+        J::String(s) => format!("the string `{s}`"),
+        J::Array(_) => "an array".into(),
+        J::Object(_) => "an object".into(),
     }
 }
 
@@ -127,5 +198,64 @@ mod tests {
         };
         let json = serde_json::to_string(&v).unwrap();
         assert_eq!(serde_json::from_str::<Verdict>(&json).unwrap(), v);
+    }
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn bare_values_read_against_their_declared_scale() {
+        assert_eq!(
+            Value::from_json(&json!(true), Scale::Bool).unwrap(),
+            Value::Bool(true)
+        );
+        assert_eq!(
+            Value::from_json(&json!("correct"), Scale::Enum).unwrap(),
+            Value::Enum("correct".into())
+        );
+        assert_eq!(
+            Value::from_json(&json!("4"), Scale::Ordinal).unwrap(),
+            Value::Enum("4".into())
+        );
+        assert_eq!(
+            Value::from_json(&json!(3.5), Scale::Continuous).unwrap(),
+            Value::Continuous(3.5)
+        );
+    }
+
+    /// The contract rule that matters: a judge that answers "yes" to a boolean did not follow
+    /// its schema, and reading that as `true` would put a guess into the agreement numbers.
+    #[test]
+    fn a_type_mismatch_is_an_error_not_a_coercion() {
+        let e = Value::from_json(&json!("yes"), Scale::Bool).unwrap_err();
+        assert!(e.contains("expected true or false"), "{e}");
+        assert!(e.contains("the string `yes`"), "{e}");
+
+        assert!(Value::from_json(&json!(1), Scale::Bool).is_err());
+        assert!(Value::from_json(&json!(true), Scale::Enum).is_err());
+        assert!(Value::from_json(&json!("3.5"), Scale::Continuous).is_err());
+    }
+
+    #[test]
+    fn an_invented_category_is_rejected_even_though_it_is_well_typed() {
+        let allowed = ["billing".to_string(), "technical".to_string()];
+        assert!(Value::Enum("billing".into()).check_in(&allowed).is_ok());
+        let e = Value::Enum("refunds".into())
+            .check_in(&allowed)
+            .unwrap_err();
+        assert!(
+            e.contains("`refunds` is not one of the declared values"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn categories_are_what_agreement_sees() {
+        assert_eq!(Value::Bool(false).category().unwrap(), "false");
+        assert_eq!(Value::Enum("x".into()).category().unwrap(), "x");
+        assert!(Value::Continuous(1.0).category().is_none());
     }
 }

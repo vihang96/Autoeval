@@ -9,9 +9,11 @@
 use rand::Rng;
 
 mod bootstrap;
+mod confusion;
 mod nominal;
 
 pub use bootstrap::{Ci, DEFAULT_LEVEL, DEFAULT_RESAMPLES};
+pub use confusion::{ClassMetrics, Confusion, MacroAverages};
 
 /// A category code. Callers map their own labels to codes and back.
 pub type Category = u16;
@@ -28,7 +30,7 @@ pub struct Ratings {
 impl Ratings {
     /// Build from a rectangular matrix. Fails if rows have differing widths.
     pub fn new(rows: Vec<Vec<Option<Category>>>) -> Result<Self, Error> {
-        let n_raters = rows.first().map(Vec::len).unwrap_or(0);
+        let n_raters = rows.first().map_or(0, Vec::len);
         if rows.iter().any(|r| r.len() != n_raters) {
             return Err(Error::Ragged);
         }
@@ -56,18 +58,26 @@ impl Ratings {
         &self.rows[i]
     }
 
+    /// Items in order, each row one item's ratings.
+    pub fn rows(&self) -> impl Iterator<Item = &[Option<Category>]> {
+        self.rows.iter().map(Vec::as_slice)
+    }
+
     /// Keep only the given rater columns. This is how a caller takes the "humans only" or
     /// "judge repeats only" slice.
     pub fn select_raters(&self, raters: &[usize]) -> Result<Self, Error> {
         if raters.iter().any(|&r| r >= self.n_raters) {
             return Err(Error::NoSuchRater);
         }
-        Self::new(
-            self.rows
+        // Every row is built to the same width, so the raggedness check in `new` cannot fire.
+        Ok(Self {
+            rows: self
+                .rows
                 .iter()
                 .map(|row| raters.iter().map(|&r| row[r]).collect())
                 .collect(),
-        )
+            n_raters: raters.len(),
+        })
     }
 
     /// Resample items with replacement — the bootstrap step.
@@ -88,11 +98,13 @@ impl Ratings {
 pub enum Metric {
     /// Observed agreement, uncorrected for chance. Makes the prevalence paradox visible.
     PercentAgreement,
-    /// Cohen's kappa. Exactly two raters, nominal.
+    /// Cohen's kappa. Exactly two raters, nominal, per-rater marginals.
     CohenKappa,
-    /// Krippendorff's alpha, nominal difference function. Any rater count, tolerates missing.
+    /// Krippendorff's alpha, nominal. Any rater count, and **items may carry different
+    /// numbers of ratings** — the statistic to reach for when annotation overlap is partial.
     KrippendorffAlpha,
-    /// Gwet's AC1. Chance-corrected but robust to skewed marginals.
+    /// Gwet's AC1. Chance-corrected but robust to skewed marginals. Tolerates variable
+    /// rating counts per item.
     GwetAc1,
 }
 
@@ -117,8 +129,6 @@ pub enum Error {
     TooFew,
     /// Cohen's kappa is defined for exactly two raters.
     NeedsExactlyTwoRaters,
-    /// Implemented in a later milestone.
-    NotImplemented(Metric),
 }
 
 impl std::fmt::Display for Error {
@@ -130,7 +140,6 @@ impl std::fmt::Display for Error {
             Self::NeedsExactlyTwoRaters => {
                 write!(f, "Cohen's kappa requires exactly two raters")
             }
-            Self::NotImplemented(m) => write!(f, "{m:?} is not implemented yet"),
         }
     }
 }
@@ -153,8 +162,8 @@ fn point_estimate(ratings: &Ratings, metric: Metric) -> Result<f64, Error> {
     match metric {
         Metric::PercentAgreement => nominal::percent_agreement(ratings),
         Metric::CohenKappa => nominal::cohen_kappa(ratings),
-        // Milestone 1 continues: alpha tolerates missing data, AC1 survives skew.
-        Metric::KrippendorffAlpha | Metric::GwetAc1 => Err(Error::NotImplemented(metric)),
+        Metric::KrippendorffAlpha => nominal::krippendorff_alpha(ratings),
+        Metric::GwetAc1 => nominal::gwet_ac1(ratings),
     }
 }
 
@@ -162,15 +171,25 @@ fn point_estimate(ratings: &Ratings, metric: Metric) -> Result<f64, Error> {
 mod tests {
     use super::*;
 
+    /// Two raters, two categories, given as cell counts in reading order:
+    /// `(0,0)`, `(0,1)`, `(1,0)`, `(1,1)`.
+    fn table_2x2(cells: [usize; 4]) -> Ratings {
+        let rows = std::iter::zip([[0, 0], [0, 1], [1, 0], [1, 1]], cells)
+            .flat_map(|(pair, n)| std::iter::repeat_n(pair.to_vec(), n))
+            .collect();
+        Ratings::complete(rows).unwrap()
+    }
+
     /// 2x2 with a known answer: 20 (0,0), 5 (0,1), 10 (1,0), 15 (1,1).
     /// po = 35/50 = 0.70; pe = 0.5*0.6 + 0.5*0.4 = 0.50; kappa = 0.40.
     fn classic_2x2() -> Ratings {
-        let mut rows = Vec::new();
-        rows.extend(std::iter::repeat_n(vec![0, 0], 20));
-        rows.extend(std::iter::repeat_n(vec![0, 1], 5));
-        rows.extend(std::iter::repeat_n(vec![1, 0], 10));
-        rows.extend(std::iter::repeat_n(vec![1, 1], 15));
-        Ratings::complete(rows).unwrap()
+        table_2x2([20, 5, 10, 15])
+    }
+
+    /// 90 (0,0), 5 (0,1), 5 (1,0), 0 (1,1). Both raters are 95/5, so pe = 0.905 exceeds
+    /// po = 0.90 and kappa goes negative despite nine items in ten agreeing.
+    fn paradox_90_5_5_0() -> Ratings {
+        table_2x2([90, 5, 5, 0])
     }
 
     #[test]
@@ -184,6 +203,14 @@ mod tests {
     fn cohen_kappa_matches_hand_calculation() {
         let e = agreement(&classic_2x2(), Metric::CohenKappa).unwrap();
         assert!((e.point - 0.40).abs() < 1e-12, "got {}", e.point);
+    }
+
+    /// Cross-validated against irrCAC (Gwet's own coefficient family): 0.40594 here,
+    /// 0.8895 on the paradox table.
+    #[test]
+    fn gwet_ac1_matches_the_oracle() {
+        let a = point_estimate(&classic_2x2(), Metric::GwetAc1).unwrap();
+        assert!((a - 0.405_940_594_059_405).abs() < 1e-9, "{a}");
     }
 
     #[test]
@@ -208,10 +235,7 @@ mod tests {
     /// kappa 0.74. The paradox needs the disagreements to be about what chance predicts.
     #[test]
     fn skewed_marginals_collapse_kappa_despite_high_agreement() {
-        let mut rows = vec![vec![0, 0]; 90];
-        rows.extend(std::iter::repeat_n(vec![0, 1], 5));
-        rows.extend(std::iter::repeat_n(vec![1, 0], 5));
-        let r = Ratings::complete(rows).unwrap();
+        let r = paradox_90_5_5_0();
 
         let pa = point_estimate(&r, Metric::PercentAgreement).unwrap();
         let k = point_estimate(&r, Metric::CohenKappa).unwrap();
@@ -231,12 +255,46 @@ mod tests {
         assert_eq!(judge_only.row(0), &[Some(0), Some(0)]);
     }
 
+    /// AC1 is in the set precisely because it survives the case that guts kappa: chance =
+    /// (1/(2-1)) * (0.95*0.05 + 0.05*0.95) = 0.095, so AC1 = (0.90-0.095)/0.905 = 0.8895.
     #[test]
-    fn unimplemented_metrics_error_rather_than_panic() {
-        let r = classic_2x2();
-        assert!(matches!(
-            agreement(&r, Metric::GwetAc1),
-            Err(Error::NotImplemented(Metric::GwetAc1))
-        ));
+    fn ac1_survives_the_prevalence_paradox_that_guts_kappa() {
+        let r = paradox_90_5_5_0();
+        let ac1 = point_estimate(&r, Metric::GwetAc1).unwrap();
+        let kappa = point_estimate(&r, Metric::CohenKappa).unwrap();
+        assert!((ac1 - 0.889_502_762_430_939).abs() < 1e-9, "{ac1}");
+        assert!(kappa < 0.0 && ac1 > 0.85, "ac1 {ac1} vs kappa {kappa}");
+    }
+
+    /// Verified against an independent implementation of the coincidence-matrix formula:
+    /// alpha = 0.400000000 on the classic table, -0.047368421 on the paradox table.
+    #[test]
+    fn krippendorff_alpha_matches_hand_calculation() {
+        let a = point_estimate(&classic_2x2(), Metric::KrippendorffAlpha).unwrap();
+        assert!((a - 0.4).abs() < 1e-9, "{a}");
+        let b = point_estimate(&paradox_90_5_5_0(), Metric::KrippendorffAlpha).unwrap();
+        assert!((b - (-0.047_368_421_052_631)).abs() < 1e-9, "{b}");
+    }
+
+    /// **The requirement Fleiss cannot meet.** Real annotation has partial overlap, so items
+    /// carry different numbers of ratings. Alpha handles that; Fleiss refuses it.
+    #[test]
+    fn alpha_accepts_variable_rater_counts_where_fleiss_refuses() {
+        let r = Ratings::new(vec![
+            vec![Some(0), Some(0), None],    // 2 raters
+            vec![Some(0), Some(0), Some(0)], // 3 raters
+            vec![Some(1), None, None],       // 1 rater — excluded as unpairable
+            vec![Some(1), Some(1), None],    // 2 raters
+            vec![Some(0), Some(1), Some(0)], // 3 raters
+        ])
+        .unwrap();
+
+        // Cross-validated against evalica 0.4.2, an independent Krippendorff implementation
+        // citing Krippendorff (2018) and (2006). It returns 0.571428571 for this exact table.
+        let alpha = point_estimate(&r, Metric::KrippendorffAlpha).unwrap();
+        assert!((alpha - 0.571_428_571_428_571).abs() < 1e-9, "{alpha}");
+
+        // AC1 handles it too, via per-item shares rather than pooled totals.
+        assert!(point_estimate(&r, Metric::GwetAc1).is_ok());
     }
 }
