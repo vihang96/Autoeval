@@ -1,11 +1,13 @@
 # autoeval — design
 
-Draft for review. Nothing is built yet.
+Why the tool is shaped this way. Current decisions only — no history of what was cut.
 
 > **Companion docs:** [`CONTRACTS.md`](CONTRACTS.md) — the wire formats and type contracts.
 > [`USE-CASES.md`](USE-CASES.md) — the cases the design is tested against.
 > [`PROVIDERS.md`](PROVIDERS.md) — the provider layer and the API facts it depends on.
 > [`STACK.md`](STACK.md) — dependency selection and rationale.
+> [`CHECKPOINTS.md`](CHECKPOINTS.md) — what to run to judge each piece.
+> [`TODO.md`](TODO.md) — what is next, and the decisions not to re-open.
 
 ## 1. What this is
 
@@ -348,7 +350,7 @@ crates/
   store/       SQLite: runs, verdicts, annotations, rubric drafts, cache
   server/      axum + rust-embed; annotation UI + rubric review UI
   cli/         clap; the single binary
-examples/      extraction/  health-qa/  classification/
+examples/      support/  agent/
 ```
 
 Both UIs are **server-rendered HTML + htmx, not a JS SPA** — a JS build pipeline inside a Rust
